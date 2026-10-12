@@ -705,6 +705,10 @@ async function requestGemini(
 }
 
 async function readJsonResponse(response: Response, maxChars?: number) {
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error(`LLM 요청 실패 (${response.status}): ${httpFailureGuidance(response.status)}`);
+  }
   const text = await response.text();
   if (maxChars && text.length > maxChars) {
     throw new Error("LLM 응답이 허용 크기를 초과했습니다.");
@@ -715,51 +719,19 @@ async function readJsonResponse(response: Response, maxChars?: number) {
     try {
       payload = JSON.parse(text);
     } catch {
-      if (!response.ok) {
-        throw new Error(`LLM 요청 실패 (${response.status}): ${summarizeErrorText(text)}`);
-      }
-
       throw new Error("LLM 응답이 올바른 JSON 형식이 아닙니다.");
     }
-  }
-
-  if (!response.ok) {
-    throw new Error(`LLM 요청 실패 (${response.status}): ${summarizeErrorPayload(payload)}`);
   }
 
   return payload;
 }
 
-function summarizeErrorText(text: string) {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  return normalized ? normalized.slice(0, 160) : "응답을 확인할 수 없습니다.";
-}
-
-function summarizeErrorPayload(payload: unknown) {
-  if (!isRecord(payload)) {
-    return "응답을 확인할 수 없습니다.";
-  }
-
-  const error = payload.error;
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  if (isRecord(error)) {
-    if (typeof error.message === "string") {
-      return error.message;
-    }
-
-    if (typeof error.type === "string") {
-      return error.type;
-    }
-  }
-
-  if (typeof payload.message === "string") {
-    return payload.message;
-  }
-
+function httpFailureGuidance(status: number) {
+  if (status === 401) return "API 키를 확인해 주세요.";
+  if (status === 403) return "이 모델을 사용할 권한이 있는지 확인해 주세요.";
+  if (status === 404) return "모델명과 제공자 설정을 확인해 주세요.";
+  if (status === 429) return "요청이 많습니다. 잠시 후 다시 시도해 주세요.";
+  if (status >= 500) return "제공자 응답에 문제가 있습니다. 잠시 후 다시 시도해 주세요.";
   return "키, 모델명, 제공자 설정을 확인해 주세요.";
 }
 
@@ -791,7 +763,13 @@ function extractOpenRouterCompletion(payload: unknown): LlmMarkdownResult {
   }
 
   const choice = payload.choices[0];
-  const finishReason = typeof choice.finish_reason === "string" ? choice.finish_reason : "unknown";
+  const finishReason =
+    typeof choice.finish_reason === "string" &&
+    ["stop", "length", "content_filter", "error", "tool_calls", "function_call"].includes(
+      choice.finish_reason,
+    )
+      ? choice.finish_reason
+      : "unknown";
   const completionState =
     finishReason === "stop"
       ? "complete"

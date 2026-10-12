@@ -83,4 +83,75 @@ for (const mobile of [false, true]) {
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
+
+  test(`keeps provider errors private and preserves retry inputs on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1400, height: 900 });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("https://openrouter.ai/api/v1/models**", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ data: [] }),
+      }),
+    );
+    let requests = 0;
+    await page.route("https://openrouter.ai/api/v1/chat/completions", (route) => {
+      requests += 1;
+      return route.fulfill({
+        status: requests === 1 ? 502 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          requests === 1
+            ? { error: { message: "REMOTE_ERROR_NOT_FOR_DISPLAY mock-key-not-real" } }
+            : {
+                choices: [
+                  { finish_reason: "stop", message: { content: "# EXPLICIT_RETRY_RESULT" } },
+                ],
+              },
+        ),
+      });
+    });
+    await page.goto("./");
+    const editor = page.locator(".article-editor");
+    await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    const original = await editor.textContent();
+    await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+    await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
+    await page.getByLabel("API 키").fill("mock-key-not-real");
+    await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/model");
+    const prompt = page.getByRole("textbox", { name: "요청", exact: true });
+    await prompt.fill("KEEP_REQUEST_AFTER_FAILURE");
+    const generate = page.getByRole("button", { name: "AI 글 생성하기", exact: true });
+    await generate.click();
+    await expect(
+      page.getByText(
+        "LLM 요청 실패 (502): 제공자 응답에 문제가 있습니다. 잠시 후 다시 시도해 주세요.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("REMOTE_ERROR_NOT_FOR_DISPLAY");
+    await expect(generate).toBeEnabled();
+    await expect(prompt).toHaveValue("KEEP_REQUEST_AFTER_FAILURE");
+    await expect(page.getByLabel("API 키")).toHaveValue("mock-key-not-real");
+    await expect(editor).toHaveText(original!);
+    expect(requests).toBe(1);
+    await page.screenshot({ path: test.info().outputPath("provider-error.png"), fullPage: true });
+    await generate.click();
+    await expect(page.getByLabel("Markdown 원문")).toHaveValue("# EXPLICIT_RETRY_RESULT");
+    await expect(editor).toHaveText(original!);
+    expect(requests).toBe(2);
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    expect(stored).not.toContain("mock-key-not-real");
+    expect(stored).not.toContain("REMOTE_ERROR_NOT_FOR_DISPLAY");
+    expect(stored).not.toContain("KEEP_REQUEST_AFTER_FAILURE");
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  });
 }

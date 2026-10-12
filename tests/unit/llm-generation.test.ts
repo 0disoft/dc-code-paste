@@ -333,7 +333,76 @@ describe("llm-generation", () => {
         },
         fetcher,
       ),
-    ).rejects.toThrow("LLM 요청 실패 (502): upstream timeout");
+    ).rejects.toThrow(
+      "LLM 요청 실패 (502): 제공자 응답에 문제가 있습니다. 잠시 후 다시 시도해 주세요.",
+    );
+  });
+
+  it.each([400, 401, 403, 404, 429, 502])(
+    "keeps HTTP %i errors free of provider body content",
+    async (status) => {
+      const privateText = "PRIVATE_ECHOED_REQUEST_AND_KEY";
+      for (const body of [
+        JSON.stringify({ error: { message: privateText } }),
+        JSON.stringify({ error: privateText }),
+        JSON.stringify({ message: privateText }),
+        `<html>${privateText}</html>`,
+      ]) {
+        const error = await requestLlmMarkdown(
+          {
+            provider: "openrouter",
+            apiKey: "test-key",
+            model: "test/model",
+            userPrompt: "글 작성",
+            authoringPrompt: "가이드",
+          },
+          async () => new Response(body, { status }),
+        ).catch((failure: unknown) => failure);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain(`LLM 요청 실패 (${status})`);
+        expect((error as Error).message).not.toContain(privateText);
+        expect((error as Error).message.length).toBeLessThan(160);
+      }
+    },
+  );
+
+  it("does not read an error body and contains failed cancellation", async () => {
+    const cancel = vi.fn<() => Promise<never>>(() =>
+      Promise.reject(new Error("PRIVATE_CANCELLATION")),
+    );
+    const response = new Response(new ReadableStream({ cancel }), { status: 502 });
+    const read = vi.spyOn(response, "text").mockRejectedValue(new Error("PRIVATE_READ_FAILURE"));
+    const error = await requestOpenRouterModels("", {}, async () => response).catch(
+      (failure: unknown) => failure,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("LLM 요청 실패 (502)");
+    expect((error as Error).message).not.toContain("PRIVATE_");
+    expect(read).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("does not turn unrecognized finish reasons into visible provider text", async () => {
+    const result = await requestLlmMarkdown(
+      {
+        provider: "openrouter",
+        apiKey: "test-key",
+        model: "test/model",
+        userPrompt: "글 작성",
+        authoringPrompt: "가이드",
+      },
+      async () =>
+        jsonResponse({
+          choices: [
+            { finish_reason: "PRIVATE_PROVIDER_DIAGNOSTIC", message: { content: "# 부분 결과" } },
+          ],
+        }),
+    );
+    expect(result).toMatchObject({
+      markdown: "# 부분 결과",
+      completionState: "incomplete",
+      finishReason: "unknown",
+    });
   });
 
   it("reports malformed JSON from a successful provider response", async () => {
