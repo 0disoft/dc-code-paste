@@ -38,11 +38,16 @@ export function createLlmModelController({
 }: LlmModelOptions) {
   let turn = 0;
   let disposed = false;
-  let active: AbortController | undefined;
+  let active: { controller: AbortController; timeoutId: ReturnType<typeof setTimeout> } | undefined;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
 
   function isCurrent(currentTurn: number, controller: AbortController) {
-    return !disposed && currentTurn === turn && active === controller && !controller.signal.aborted;
+    return (
+      !disposed &&
+      currentTurn === turn &&
+      active?.controller === controller &&
+      !controller.signal.aborted
+    );
   }
 
   function clearBlurTimer() {
@@ -73,7 +78,10 @@ export function createLlmModelController({
   function cancel() {
     turn += 1;
     const wasLoading = active !== undefined;
-    active?.abort();
+    if (active) {
+      clearTimeout(active.timeoutId);
+      active.controller.abort();
+    }
     active = undefined;
     closeAutocomplete();
     if (wasLoading && !disposed) setState("idle");
@@ -89,7 +97,19 @@ export function createLlmModelController({
 
     const currentTurn = turn;
     const controller = new AbortController();
-    active = controller;
+    let rejectAbort!: (reason: unknown) => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+    const onAbort = () => rejectAbort(controller.signal.reason);
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+    const entry = {
+      controller,
+      timeoutId: setTimeout(() => {
+        controller.abort(new DOMException("Model lookup timed out", "TimeoutError"));
+      }, 15_000),
+    };
+    active = entry;
     const apiKey = getApiKey();
     const limit = getTopWeeklyOnly() ? openRouterTopWeeklyModelLimit : undefined;
     setState("loading");
@@ -99,10 +119,16 @@ export function createLlmModelController({
       let models: OpenRouterModelOption[];
       let state: "loaded" | "fallback" = "loaded";
       try {
-        models = await request(apiKey, { limit, signal: controller.signal });
+        models = await Promise.race([
+          request(apiKey, { limit, signal: controller.signal }),
+          interrupted,
+        ]);
       } catch (error) {
         if (!apiKey.trim() || !isCurrent(currentTurn, controller)) throw error;
-        models = await request("", { limit, signal: controller.signal });
+        models = await Promise.race([
+          request("", { limit, signal: controller.signal }),
+          interrupted,
+        ]);
         state = "fallback";
       }
       if (!isCurrent(currentTurn, controller)) return;
@@ -111,13 +137,21 @@ export function createLlmModelController({
       setError(models.length > 0 ? "" : "사용 가능한 모델 없음");
       openAutocomplete();
     } catch (error) {
-      if (!isCurrent(currentTurn, controller)) return;
+      if (disposed || currentTurn !== turn || active !== entry) return;
       setState("error");
       setError(
-        error instanceof Error ? error.message : "OpenRouter 모델 목록을 불러오지 못했습니다.",
+        controller.signal.aborted &&
+          controller.signal.reason instanceof Error &&
+          controller.signal.reason.name === "TimeoutError"
+          ? "모델 목록 요청 시간이 초과됐습니다. 다시 불러와 주세요."
+          : error instanceof Error
+            ? error.message
+            : "OpenRouter 모델 목록을 불러오지 못했습니다.",
       );
     } finally {
-      if (active === controller) active = undefined;
+      clearTimeout(entry.timeoutId);
+      controller.signal.removeEventListener("abort", onAbort);
+      if (active === entry) active = undefined;
     }
   }
 

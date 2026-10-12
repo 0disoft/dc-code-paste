@@ -124,4 +124,71 @@ describe("LLM model lookup lifecycle", () => {
     expect(setState).toHaveBeenCalledExactlyOnceWith("loading");
     expect(setAutocompleteOpen.mock.calls.map(([open]) => open)).toEqual([true, false]);
   });
+
+  it("finishes a stalled lookup at its deadline and ignores its late result after retry", async () => {
+    const first = deferred();
+    const second = deferred();
+    const request = vi
+      .fn<RequestModels>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { controller, setModels, setState, setError } = harness(request);
+    const oldRun = controller.refresh();
+    try {
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(setState).toHaveBeenLastCalledWith("error");
+      expect(setError).toHaveBeenLastCalledWith(
+        "모델 목록 요청 시간이 초과됐습니다. 다시 불러와 주세요.",
+      );
+      expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+      await oldRun;
+      const newRun = controller.refresh();
+      second.resolve([{ id: "current", name: "current" }]);
+      await newRun;
+      first.resolve([{ id: "obsolete", name: "obsolete" }]);
+      await Promise.resolve();
+      expect(setModels).toHaveBeenCalledExactlyOnceWith([{ id: "current", name: "current" }]);
+      expect(setState).toHaveBeenLastCalledWith("loaded");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      first.resolve([]);
+      second.resolve([]);
+      controller.dispose();
+      await oldRun;
+    }
+  });
+
+  it("shares one deadline across authenticated and public fallback lookups", async () => {
+    const publicResult = deferred();
+    const request = vi
+      .fn<RequestModels>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error("unauthorized")), 10_000);
+          }),
+      )
+      .mockReturnValueOnce(publicResult.promise);
+    const { controller, setApiKey, setState, setError, setModels } = harness(request);
+    setApiKey("test-key");
+    const run = controller.refresh();
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(request.mock.calls.map(([key]) => key)).toEqual(["test-key", ""]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(setState).toHaveBeenLastCalledWith("error");
+      expect(setError).toHaveBeenLastCalledWith(
+        "모델 목록 요청 시간이 초과됐습니다. 다시 불러와 주세요.",
+      );
+      await run;
+      publicResult.resolve([{ id: "obsolete", name: "obsolete" }]);
+      await Promise.resolve();
+      expect(setModels).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      publicResult.resolve([]);
+      controller.dispose();
+      await run;
+    }
+  });
 });
