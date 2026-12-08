@@ -63,14 +63,36 @@ for (const mobile of [false, true]) {
     await editor.locator("p").nth(1).click();
     if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
     await page.getByRole("button", { name: "블록 복제", exact: true }).click();
+
+    const paragraphs = editor.locator(":scope > p");
+    const original = ["앞 문단", "선택 문단", "뒤 문단"];
+    const duplicated = ["앞 문단", "선택 문단", "선택 문단", "뒤 문단"];
+    const typed = ["앞 문단", "선택 문단", "후속 입력 선택 문단", "뒤 문단"];
+    await expect(paragraphs).toHaveText(duplicated);
+    await expect(editor).toBeFocused();
+    await expect
+      .poll(() =>
+        paragraphs.nth(2).evaluate((clone) => {
+          const selection = window.getSelection();
+          const anchor = selection?.anchorNode;
+          if (!selection?.isCollapsed || !anchor || !clone.contains(anchor)) return false;
+          const beforeCaret = document.createRange();
+          beforeCaret.setStart(clone, 0);
+          beforeCaret.setEnd(anchor, selection.anchorOffset);
+          return beforeCaret.toString() === "";
+        }),
+      )
+      .toBe(true);
+
     await page.keyboard.insertText("후속 입력 ");
-    await editor.press("Control+z");
-    await expect(editor.locator("p")).toHaveText(["앞 문단", "선택 문단", "선택 문단", "뒤 문단"]);
-    await editor.press("Control+z");
-    await expect(editor.locator("p")).toHaveText(["앞 문단", "선택 문단", "뒤 문단"]);
-    await editor.press("Control+y");
-    await expect(editor.locator("p")).toHaveText(["앞 문단", "선택 문단", "선택 문단", "뒤 문단"]);
-    await editor.press("Control+y");
-    await expect(editor.locator("p").nth(2)).toHaveText("후속 입력 선택 문단");
+    await expect(paragraphs).toHaveText(typed);
+    await page.keyboard.press("Control+z");
+    await expect(paragraphs).toHaveText(duplicated);
+    await page.keyboard.press("Control+z");
+    await expect(paragraphs).toHaveText(original);
+    await page.keyboard.press("Control+y");
+    await expect(paragraphs).toHaveText(duplicated);
+    await page.keyboard.press("Control+y");
+    await expect(paragraphs).toHaveText(typed);
   });
 }
