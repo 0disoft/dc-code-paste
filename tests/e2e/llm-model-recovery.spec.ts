@@ -171,6 +171,73 @@ for (const mobile of [false, true]) {
   });
 }
 
+test("cancels a stalled generation request and lets the writer retry", async ({ page }) => {
+  const endpoint = "https://openrouter.ai/api/v1/chat/completions";
+  let releaseFirst!: () => void;
+  const firstResponse = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let requests = 0;
+  let cancelledRequests = 0;
+  page.on("requestfailed", (request) => {
+    if (request.url() === endpoint) cancelledRequests += 1;
+  });
+  await page.route("https://openrouter.ai/api/v1/models**", (route) =>
+    route.fulfill({ json: { data: [] } }),
+  );
+  await page.route(endpoint, async (route) => {
+    const first = ++requests === 1;
+    if (first) await firstResponse;
+    const response = route.fulfill({
+      json: {
+        choices: [
+          { finish_reason: "stop", message: { content: first ? "# 늦은 응답" : "# 재시도 결과" } },
+        ],
+      },
+    });
+    if (first) await response.catch(() => undefined);
+    else await response;
+  });
+
+  try {
+    await page.goto("./");
+    await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    const editor = page.locator(".article-editor");
+    const original = await editor.textContent();
+    await page.clock.install();
+    await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+    await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
+    await page.getByLabel("API 키").fill("mock-key-not-real");
+    await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/model");
+    const prompt = page.getByRole("textbox", { name: "요청", exact: true });
+    await prompt.fill("초안을 작성해줘");
+    const generate = page.getByRole("button", { name: "AI 글 생성하기", exact: true });
+    await generate.click();
+    await expect.poll(() => requests).toBe(1);
+    await expect(generate).toHaveAttribute("aria-busy", "true");
+
+    await page.clock.fastForward(90_001);
+    await expect(
+      page.getByText("요청 시간이 초과됐습니다. 다시 시도해 주세요.", { exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => cancelledRequests).toBe(1);
+    await expect(generate).toBeEnabled();
+    await expect(prompt).toHaveValue("초안을 작성해줘");
+    await expect.poll(() => editor.textContent()).toBe(original);
+
+    await generate.click();
+    await expect(page.getByLabel("Markdown 원문")).toHaveValue("# 재시도 결과");
+    await expect.poll(() => editor.textContent()).toBe(original);
+    expect(requests).toBe(2);
+  } finally {
+    releaseFirst();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
+
 test("uses the token limit field advertised by the OpenRouter catalog", async ({ page }) => {
   await page.route("https://openrouter.ai/api/v1/models**", (route) =>
     route.fulfill({
