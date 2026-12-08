@@ -103,6 +103,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* Keep the history buttons in place as the save status changes. */
+  flex: none;
+  inline-size: min(22vw, 16em);
   min-width: 0;
   min-height: 30px;
   padding: 0 8px;
@@ -110,13 +113,14 @@
   color: var(--chrome-muted);
   font-size: 0.8rem;
   font-weight: 600;
-  flex-wrap: wrap;
   justify-content: flex-end;
   white-space: nowrap;
 }
 
-.topbar-status > span {
+.topbar-status > span:last-child {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-status.is-saved {
@@ -811,13 +815,6 @@ a.ui-menu-item {
 
   .topbar-view button span {
     display: none;
-  }
-
-  .topbar-status > span {
-    overflow: hidden;
-    max-width: 132px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 

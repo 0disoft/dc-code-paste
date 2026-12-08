@@ -128,11 +128,49 @@ for (const mobile of [false, true]) {
     await expect(callout).toHaveAttribute("data-label", "작성 중인 라벨");
     if (mobile) await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "실행 취소", exact: true }).click();
+    await expect(callout).toHaveAttribute("data-label", original);
     if (mobile) await panel.click();
     await expect(label).toHaveValue(original);
     if (mobile) await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "다시 실행", exact: true }).click();
+    await expect(callout).toHaveAttribute("data-label", "작성 중인 라벨");
     if (mobile) await panel.click();
     await expect(label).toHaveValue("작성 중인 라벨");
   });
 }
+
+test("keeps block label history buttons clickable while autosave finishes", async ({ page }) => {
+  await page.clock.install();
+  const editor = await openReadyEditor(page);
+  const callout = editor.locator(".dc-callout").first();
+  await callout.locator("p").first().click();
+  const label = page.getByRole("textbox", { name: "블록 라벨", exact: true });
+  const original = await label.inputValue();
+  const updatedLabel = "자동 저장 중인 라벨";
+  const saveStatus = page.locator(".topbar-status");
+
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  try {
+    await label.fill(updatedLabel);
+    await label.press("Enter");
+    await expect(callout).toHaveAttribute("data-label", updatedLabel);
+
+    for (const [action, expectedLabel] of [
+      ["실행 취소", original],
+      ["다시 실행", updatedLabel],
+    ]) {
+      const button = page.getByRole("button", { name: action, exact: true });
+      await expect(button).toBeEnabled();
+      await expect(saveStatus).toHaveText("저장 대기 중");
+      await button.hover();
+      await page.mouse.down();
+      await page.clock.runFor(1000);
+      await expect(saveStatus).toContainText("이 브라우저에 저장됨");
+      await page.mouse.up();
+      await expect(callout).toHaveAttribute("data-label", expectedLabel);
+      await expect(label).toHaveValue(expectedLabel);
+    }
+  } finally {
+    await page.clock.resume();
+  }
+});
