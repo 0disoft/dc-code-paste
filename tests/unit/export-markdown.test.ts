@@ -20,6 +20,31 @@ function roundtrip(source: string) {
 }
 
 describe("Markdown export", () => {
+  test.each([
+    { before: "", emphasized: "가나", after: "다" },
+    { before: "foo", emphasized: "bar", after: "" },
+    { before: "foo", emphasized: "12", after: "bar" },
+  ])("round-trips partial italic in a bold word ($before/$emphasized/$after)", (parts) => {
+    const original: JSONContent = {
+      type: "doc",
+      content: [
+        paragraph(
+          ...Object.entries(parts)
+            .filter(([, value]) => value.length > 0)
+            .map(([key, value]) => ({
+              ...text(value),
+              marks:
+                key === "emphasized" ? [{ type: "bold" }, { type: "italic" }] : [{ type: "bold" }],
+            })),
+        ),
+      ],
+    };
+    const result = exportDocumentToMarkdown(original);
+    const restored = schema.nodeFromJSON(parseMarkdownToDocument(result.markdown));
+    restored.check();
+    expect(restored.toJSON()).toEqual(schema.nodeFromJSON(original).toJSON());
+  });
+
   test("round-trips standard blocks, an ordinary link, and code in a nested list", () => {
     const result = roundtrip(
       [

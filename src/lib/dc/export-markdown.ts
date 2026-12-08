@@ -116,8 +116,14 @@ function inlineRun(parts: InlinePart[], inTable: boolean, layer = 0, inBold = fa
         ? inlineCode(run.map((part) => part.text).join(""), inTable)
         : inlineRun(run, inTable, layer + 1, inBold || (kind === "bold" && Boolean(value)));
     if (kind === "bold" && value) result += wrapEmphasis(body, "**");
-    else if (kind === "italic" && value) result += wrapEmphasis(body, inBold ? "_" : "*");
-    else if (kind === "href" && first.href) result += markdownLink(body, first.href);
+    else if (kind === "italic" && value) {
+      const startsInWord =
+        /[\p{L}\p{N}]$/u.test(parts[start - 1]?.text ?? "") && /^[\p{L}\p{N}]/u.test(first.text);
+      const endsInWord =
+        /[\p{L}\p{N}]$/u.test(parts[end - 1]?.text ?? "") &&
+        /^[\p{L}\p{N}]/u.test(parts[end]?.text ?? "");
+      result += wrapEmphasis(body, inBold && !startsInWord && !endsInWord ? "_" : "*");
+    } else if (kind === "href" && first.href) result += markdownLink(body, first.href);
     else if (kind === "source" && first.source) {
       result += `${body} ${markdownLink(`출처: ${escapeText(first.source.label)}`, first.source.href)}`;
     } else result += body;
