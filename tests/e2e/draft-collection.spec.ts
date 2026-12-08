@@ -5,6 +5,7 @@ import {
   readDraftHistory,
   readDraftCopy,
   readWorkspaceRecord,
+  seedDraftContent,
 } from "../fixtures/draft-browser";
 import type { DraftSnapshot, DraftPreferences } from "#lib/editor/draft-storage.ts";
 
@@ -175,6 +176,38 @@ test("keeps history, copies and undo scoped to a draft through switching, archiv
     .first()
     .click();
   await expect(page.locator(".article-editor")).toContainText("기존 글");
+});
+
+test("rolls back archiving the active draft when its replacement cannot open", async ({ page }) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await openTool(page, "저장함");
+  await page.getByRole("button", { name: "새 초안", exact: true }).click();
+  await expect(page.locator(".article-editor")).toHaveText("");
+  await replaceWithMarkdown(page, "# 대체 초안");
+  await expect.poll(async () => JSON.stringify(await readActiveDraft(page))).toContain("대체 초안");
+  await seedDraftContent(page, {
+    ...snapshot("대체 초안"),
+    document: { type: "doc", content: [{ type: "unknownNode" }] },
+  });
+
+  const list = page.getByRole("region", { name: "내 글", exact: true });
+  await openTool(page, "저장함");
+  await list
+    .getByRole("button", { name: /^기존 글/ })
+    .first()
+    .click();
+  await expect(page.locator(".article-editor")).toContainText("기존 글");
+  await openTool(page, "저장함");
+  await list.getByRole("button", { name: "기존 글 보관", exact: true }).click();
+  await expect(
+    page.getByText("저장함을 변경하지 못했습니다. 열려 있는 글은 그대로 유지됩니다."),
+  ).toBeVisible();
+
+  await expect(page.locator(".article-editor")).toContainText("기존 글");
+  expect(await readWorkspaceRecord(page, "drafts", "initial")).toMatchObject({ archived: false });
+  expect(await readWorkspaceRecord(page, "meta", "lastOpened")).toBe("initial");
 });
 
 test("keeps the current draft open if the save transaction hits quota", async ({ page }) => {

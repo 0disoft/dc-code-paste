@@ -1102,14 +1102,28 @@ export function createWorkspaceState() {
     const fallback = createEmptyDraftSnapshot();
     if (entry.id === activeDraftId && archived) {
       await changeOpenDraft(async (repo, id) => {
-        const view = await repo.archive(id, true, id, draftPersistence.revision, fallback);
+        const view = await repo.archive(
+          id,
+          true,
+          id,
+          draftPersistence.revision,
+          fallback,
+          validateStoredDocument,
+        );
         announceDraftChange(id, "draft");
         return view;
       });
       return;
     }
     try {
-      await repository.archive(entry.id, archived, activeDraftId, entry.revision, fallback);
+      await repository.archive(
+        entry.id,
+        archived,
+        activeDraftId,
+        entry.revision,
+        fallback,
+        validateStoredDocument,
+      );
       announceDraftChange(entry.id, "draft");
     } catch {
       storageLoadError = "글의 보관 상태를 바꾸지 못했습니다. 목록을 다시 확인해 주세요.";

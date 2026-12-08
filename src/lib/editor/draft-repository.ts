@@ -298,6 +298,7 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     currentId: string,
     expected: number | undefined,
     fallback: DraftSnapshot,
+    validateReplacement: (document: JSONContent) => boolean,
   ) {
     const view = await readwrite(stores, async (tx) => {
       const item: DraftListItem | undefined = await result(tx.objectStore("drafts").get(id));
@@ -310,8 +311,11 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
         .filter((entry) => !entry.archived)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
       const selected = next?.id ?? addDraft(tx, fallback).entry.id;
+      const replacement = await readView(tx, selected);
+      if (!replacement || !validateReplacement(replacement.snapshot.document))
+        throw new Error("Replacement draft is unavailable.");
       tx.objectStore("meta").put(selected, "lastOpened");
-      return readView(tx, selected);
+      return replacement;
     });
     if (view) saveTabId(view.entry.id);
     return view;
