@@ -106,6 +106,27 @@ describe("markdown import", () => {
     ]);
   });
 
+  it("keeps literal pipes in soft-wrapped paragraphs and list items", () => {
+    const prose = parseMarkdownToDocument("첫 줄\nA | B\n둘째 줄");
+    const list = parseMarkdownToDocument("- 첫 줄\n  A | B\n  둘째 줄");
+    const paragraph = {
+      type: "paragraph",
+      content: [{ type: "text", text: "첫 줄 A | B 둘째 줄" }],
+    };
+    expect(prose.content).toEqual([paragraph]);
+    expect(list.content?.[0]?.content?.[0]?.content).toEqual([paragraph]);
+  });
+
+  it("recognizes a table directly after a paragraph inside or outside a list", () => {
+    const prose = parseMarkdownToDocument("첫 줄\n| A | B |\n| --- | --- |\n| a | b |");
+    const list = parseMarkdownToDocument("- 첫 줄\n  | A | B |\n  | --- | --- |\n  | a | b |");
+    expect(prose.content?.map(({ type }) => type)).toEqual(["paragraph", "dcDataTable"]);
+    expect(list.content?.[0]?.content?.[0]?.content?.map(({ type }) => type)).toEqual([
+      "paragraph",
+      "dcDataTable",
+    ]);
+  });
+
   it("keeps literal underscores and escaped delimiters while parsing nested emphasis", () => {
     expect(parseMarkdownInline("foo_bar_baz \\*literal\\*")).toEqual([
       { type: "text", text: "foo_bar_baz *literal*" },

@@ -255,6 +255,10 @@ function isMarkdownTableSeparatorLine(line: string): boolean {
   return splitMarkdownTableCells(line).every((cell) => /^:?-{3,}:?$/.test(cell));
 }
 
+function isMarkdownTableStart(header: string, separator: string): boolean {
+  return isMarkdownTableLine(header) && isMarkdownTableSeparatorLine(separator);
+}
+
 function normalizeMarkdownTableRowCells(cells: string[], width: number): string[] {
   return Array.from({ length: width }, (_, index) => cells[index]?.trim() ?? "");
 }
@@ -282,7 +286,7 @@ function parseMarkdownTable(
   const headerLine = lines[start] ?? "";
   const separatorLine = lines[start + 1] ?? "";
 
-  if (!isMarkdownTableLine(headerLine) || !isMarkdownTableSeparatorLine(separatorLine)) {
+  if (!isMarkdownTableStart(headerLine, separatorLine)) {
     return undefined;
   }
 
@@ -761,7 +765,12 @@ function collectList(
 
     const depth = options.nestingDepth ?? 0;
     let bodyStart = 1;
-    while (bodyStart < itemLines.length && !isBlockStarter(itemLines[bodyStart])) bodyStart += 1;
+    while (
+      bodyStart < itemLines.length &&
+      !isBlockStarter(itemLines[bodyStart], itemLines[bodyStart + 1] ?? "")
+    ) {
+      bodyStart += 1;
+    }
     const firstParagraph = paragraphNode(itemLines.slice(0, bodyStart).join("\n"));
     const tail = itemLines.slice(bodyStart);
     let body: JSONContent[] = [];
@@ -793,7 +802,7 @@ function collectList(
   };
 }
 
-function isBlockStarter(line: string): boolean {
+function isBlockStarter(line: string, nextLine: string): boolean {
   const trimmed = line.trim();
 
   return (
@@ -802,7 +811,7 @@ function isBlockStarter(line: string): boolean {
     headingPattern.test(trimmed) ||
     horizontalRulePattern.test(trimmed) ||
     Boolean(customBlockStart(trimmed)) ||
-    isMarkdownTableLine(trimmed) ||
+    isMarkdownTableStart(trimmed, nextLine) ||
     Boolean(listMarker(trimmed)) ||
     Boolean(standaloneLinkBoxNode(trimmed)) ||
     trimmed.startsWith(">")
@@ -816,7 +825,7 @@ function collectParagraph(lines: string[], start: number): { text: string; nextI
   while (index < lines.length) {
     const line = lines[index] ?? "";
 
-    if (index !== start && isBlockStarter(line)) {
+    if (index !== start && isBlockStarter(line, lines[index + 1] ?? "")) {
       break;
     }
 
