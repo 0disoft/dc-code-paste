@@ -943,9 +943,9 @@ export function createWorkspaceState() {
         continue;
       }
       try {
-        const result = await repository.save(id, revision, snapshot, recoveryId);
+        const result = await repository.recover(id, revision, snapshot, recoveryId);
+        latest = result.view;
         record.clear();
-        latest = (await repository.get(id)) ?? latest;
         pending = undefined;
         announceDraftChange(id, result.saved ? "draft" : "history");
       } catch {

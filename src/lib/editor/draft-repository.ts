@@ -317,6 +317,34 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     return view;
   }
 
+  async function saveInTransaction(
+    tx: IDBTransaction,
+    id: string,
+    expected: number,
+    snapshot: DraftSnapshot,
+    recoveryId: string,
+    preserveRemote = false,
+  ): Promise<SaveResult> {
+    if (!normalizeDraftSnapshot(snapshot)) throw new Error("Unsupported draft document.");
+    const entry: DraftListItem | undefined = await result(tx.objectStore("drafts").get(id));
+    if (!entry) throw new Error("Draft no longer exists.");
+    if (entry.revision !== expected || entry.archived) {
+      tx.objectStore("history").put(
+        recoveryRow(id, snapshot, "다른 탭과 충돌한 내 글", recoveryId),
+      );
+      return { saved: false, entry };
+    }
+    if (preserveRemote) {
+      const previous: DraftSnapshot | undefined = await result(tx.objectStore("content").get(id));
+      if (previous)
+        tx.objectStore("history").add(recoveryRow(id, previous, "덮어쓰기 전 다른 탭의 글"));
+    }
+    const updated = entryFor(id, snapshot, entry.revision + 1);
+    tx.objectStore("drafts").put(updated);
+    tx.objectStore("content").put(snapshot, id);
+    return { saved: true, entry: updated };
+  }
+
   function save(
     id: string,
     expected: number,
@@ -324,26 +352,17 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     recoveryId: string,
     preserveRemote = false,
   ): Promise<SaveResult> {
-    if (!normalizeDraftSnapshot(snapshot))
-      return Promise.reject(new Error("Unsupported draft document."));
-    return readwrite(["drafts", "content", "history"], async (tx) => {
-      const entry: DraftListItem | undefined = await result(tx.objectStore("drafts").get(id));
-      if (!entry) throw new Error("Draft no longer exists.");
-      if (entry.revision !== expected || entry.archived) {
-        tx.objectStore("history").put(
-          recoveryRow(id, snapshot, "다른 탭과 충돌한 내 글", recoveryId),
-        );
-        return { saved: false, entry };
-      }
-      if (preserveRemote) {
-        const previous: DraftSnapshot | undefined = await result(tx.objectStore("content").get(id));
-        if (previous)
-          tx.objectStore("history").add(recoveryRow(id, previous, "덮어쓰기 전 다른 탭의 글"));
-      }
-      const updated = entryFor(id, snapshot, entry.revision + 1);
-      tx.objectStore("drafts").put(updated);
-      tx.objectStore("content").put(snapshot, id);
-      return { saved: true, entry: updated };
+    return readwrite(["drafts", "content", "history"], (tx) =>
+      saveInTransaction(tx, id, expected, snapshot, recoveryId, preserveRemote),
+    );
+  }
+
+  function recover(id: string, expected: number, snapshot: DraftSnapshot, recoveryId: string) {
+    return readwrite(stores, async (tx) => {
+      const { saved } = await saveInTransaction(tx, id, expected, snapshot, recoveryId);
+      const view = await readView(tx, id);
+      if (!view) throw new Error("Recovered draft could not be read.");
+      return { saved, view };
     });
   }
 
@@ -429,6 +448,7 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     create,
     archive,
     save,
+    recover,
     history,
     appendHistory,
     updateHistory,

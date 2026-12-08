@@ -250,3 +250,63 @@ test("recovers edits when the active tab reloads before the autosave timer", asy
   await openTool(page, "Markdown");
   await expect(page.getByLabel("Markdown 원문")).toHaveValue("# 새로고침 직전 원고");
 });
+
+test("keeps the exit journal when reading the recovered draft aborts its transaction", async ({
+  page,
+}) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await replaceWithMarkdown(page, "# 복구 전 저장본");
+  await expect
+    .poll(async () => JSON.stringify(await readActiveDraft(page)))
+    .toContain("복구 전 저장본");
+  const { revision } = (await readWorkspaceRecord(page, "drafts", "initial")) as {
+    revision: number;
+  };
+  const recoveryId = "replay-after-read-abort";
+  const journalKey = `dc-code-paste:pending-exit:${recoveryId}`;
+  const markdownDraft = "# 종료 복구 원고";
+  await page.evaluate(
+    ({ journalKey, revision, recoveryId, pending }) => {
+      localStorage.setItem(
+        journalKey,
+        JSON.stringify({ id: "initial", revision, recoveryId, snapshot: pending }),
+      );
+    },
+    { journalKey, revision, recoveryId, pending: { ...snapshot("종료 복구 본문"), markdownDraft } },
+  );
+  await page.addInitScript((marker) => {
+    if (sessionStorage.getItem("allow-exit-replay")) return;
+    const put = IDBObjectStore.prototype.put;
+    const get = IDBObjectStore.prototype.get;
+    let replayStarted = false;
+    let readFailed = false;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "content" && value?.markdownDraft === marker) {
+        if (readFailed) throw new DOMException("Recovery still unavailable", "UnknownError");
+        replayStarted = true;
+      }
+      return put.call(this, value, key);
+    };
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (this.name === "copies" && replayStarted && !readFailed) {
+        readFailed = true;
+        request.addEventListener("success", () => this.transaction.abort());
+      }
+      return request;
+    };
+  }, markdownDraft);
+  await page.reload();
+  await ready(page);
+  await expect(page.locator(".article-editor")).toContainText("종료 복구 본문");
+  expect((await readActiveDraft(page))?.markdownDraft).not.toBe(markdownDraft);
+  expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).not.toBeNull();
+
+  await page.evaluate(() => sessionStorage.setItem("allow-exit-replay", "yes"));
+  await page.reload();
+  await ready(page);
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(markdownDraft);
+  expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
+});
