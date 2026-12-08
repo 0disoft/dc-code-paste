@@ -1,5 +1,48 @@
 import { expect, test } from "@playwright/test";
 
+test("recognizes Fairy C and Brownie C fences and lets the editor switch between them", async ({
+  page,
+}) => {
+  await page.goto("./");
+  const editor = page.locator(".article-editor");
+  await expect(editor).toContainText("DC-CODE-PASTE");
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
+  await page
+    .getByLabel("Markdown 원문")
+    .fill(
+      [
+        "```fairyc\nfn i32 fairyAnswer() { return 42; }\n```",
+        "```browniec\nfn Option<i32> brownieAnswer(Option<i32> value) { return .some(value?); }\n```",
+        "```fy\nmodule fairy_alias;\n```",
+        "```brc\nmodule brownie_alias;\n```",
+      ].join("\n\n"),
+    );
+  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+
+  const codeBlocks = editor.locator("pre > code");
+  await expect(codeBlocks).toHaveCount(4);
+  for (const [index, language] of ["fairyc", "browniec", "fairyc", "browniec"].entries()) {
+    await expect(codeBlocks.nth(index)).toHaveClass(`language-${language}`);
+  }
+  await expect(codeBlocks.nth(0).locator(".dc-code-token-keyword").first()).toHaveText("fn");
+  await expect(codeBlocks.nth(1).locator(".dc-code-token-keyword").nth(1)).toHaveText("Option");
+
+  await codeBlocks.first().click();
+  const language = page.getByLabel("코드 언어", { exact: true });
+  await expect(language).toHaveValue("fairyc");
+  await language.selectOption({ label: "Brownie C" });
+  await expect(codeBlocks.first()).toHaveClass("language-browniec");
+  await language.selectOption({ label: "Fairy C" });
+  await expect(codeBlocks.first()).toHaveClass("language-fairyc");
+
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
+  const source = page.getByLabel("복사용 HTML 원문", { exact: true });
+  await expect(source).toHaveValue(/<span style="color:#[0-9a-f]{6}[^"<>]*">fairyAnswer<\/span>/);
+  await expect(source).toHaveValue(/<span style="color:#[0-9a-f]{6}[^"<>]*">\.some<\/span>/);
+});
+
 for (const mobile of [false, true]) {
   test(`keeps prose and explicit Markdown breaks through export and reload on ${mobile ? "mobile" : "desktop"}`, async ({
     page,

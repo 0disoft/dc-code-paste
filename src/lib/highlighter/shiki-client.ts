@@ -2,6 +2,7 @@ import {
   createHighlighterCore,
   type HighlighterCore,
   type LanguageInput,
+  type LanguageRegistration,
   type ThemeInput,
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
@@ -12,6 +13,12 @@ import { shikiLanguageFor, type DcLanguageId, type DcThemeId } from "./catalog";
 const languageInputs: Record<DcLanguageId, LanguageInput> = {
   c: () => import("@shikijs/langs/c").then((module) => module.default),
   cpp: () => import("@shikijs/langs/cpp").then((module) => module.default),
+  // From 0disoft/fairyc's VS Code extension at cd2d6a6e (see static/licenses/fairy-c-textmate.txt).
+  fairyc: () =>
+    import("./grammars/fairyc.tmLanguage.json").then(
+      (module) => ({ ...module.default, name: "fairyc" }) as LanguageRegistration,
+    ),
+  browniec: () => import("./grammars/browniec.tmLanguage.json").then((module) => module.default),
   csharp: () => import("@shikijs/langs/csharp").then((module) => module.default),
   asm: () => import("@shikijs/langs/asm").then((module) => module.default),
   javascript: () => import("@shikijs/langs/javascript").then((module) => module.default),

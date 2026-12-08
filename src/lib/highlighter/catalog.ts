@@ -20,6 +20,8 @@ export const supportedLanguageGroupLabels = {
 export const supportedLanguages = [
   { id: "c", label: "C", group: "native" },
   { id: "cpp", label: "C++", group: "native" },
+  { id: "fairyc", label: "Fairy C", group: "native" },
+  { id: "browniec", label: "Brownie C", group: "native" },
   { id: "csharp", label: "C#", group: "native" },
   { id: "asm", label: "Assembly", group: "native" },
   { id: "rust", label: "Rust", group: "native" },

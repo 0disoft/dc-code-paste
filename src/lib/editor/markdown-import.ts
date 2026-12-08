@@ -90,6 +90,8 @@ function normalizeLanguage(value: string | undefined, fallback: DcLanguageId): D
   const aliases: Record<string, DcLanguageId> = {
     "c++": "cpp",
     cc: "cpp",
+    fy: "fairyc",
+    brc: "browniec",
     "c#": "csharp",
     cs: "csharp",
     assembly: "asm",
