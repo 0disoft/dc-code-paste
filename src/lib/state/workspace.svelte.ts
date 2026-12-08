@@ -67,12 +67,9 @@ import {
   restoreRepeatedTextblockSelection,
 } from "#lib/editor/selection-focus.ts";
 import {
-  clearCopiedOutput,
   copiedOutputChanges,
-  copiedOutputStorageKey,
   createCopiedOutput,
   readCopiedOutput,
-  writeCopiedOutput,
   type CopiedOutput,
 } from "#lib/editor/copied-output.ts";
 import { copyDcHtml, copyPlainText } from "#lib/dc/clipboard.ts";
@@ -116,6 +113,15 @@ import {
   createWritingTemplate,
   type WritingTemplateId,
 } from "#lib/editor/writing-templates.ts";
+import {
+  createDraftRepository,
+  draftWorkspaceSignalKey,
+  type DraftListItem,
+  type DraftRepository,
+  type DraftView,
+} from "#lib/editor/draft-repository.ts";
+import { pendingDraftExits, stageDraftExit } from "#lib/editor/draft-exit.ts";
+import { EditorState } from "@tiptap/pm/state";
 import { createDraftFile, readDraftFile } from "#lib/editor/draft-file.ts";
 import { prepareMarkdownImportDocument } from "#lib/editor/markdown-import-validation.ts";
 import { defaultHeroBlockLabel } from "#lib/editor/hero-block.ts";
@@ -162,14 +168,14 @@ import {
 import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
 
 import {
-  clearDraftSnapshot,
+  createDraftSnapshot,
+  createSnapshotId,
   draftStorageKey,
   maxDraftHistoryCount,
   maxSavedDraftCount,
   isManualDraftSnapshot,
   parseDraftSnapshot,
   readDraftSnapshot,
-  readDraftSnapshotWithRecovery,
   type DraftHistorySnapshot,
   type DraftPreferences,
 } from "#lib/editor/draft-storage.ts";
@@ -242,6 +248,7 @@ import { createLlmRequestController, type LlmGenerationState } from "#lib/state/
 import { createLlmModelController, type OpenRouterModelState } from "#lib/state/llm-models.ts";
 import {
   createDraftPersistenceController,
+  draftFingerprint,
   type DraftSaveState,
 } from "#lib/state/draft-persistence.ts";
 import { createDraftHistoryController, draftHistoryFingerprint } from "#lib/state/draft-history.ts";
@@ -405,7 +412,7 @@ export function createWorkspaceState() {
 
   let copyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
   let failedCopyOutput = $state.raw<RenderedPublication>();
-  let lastCopiedOutput = $state<CopiedOutput>();
+  let lastCopiedOutput = $state.raw<CopiedOutput>();
   let copiedOutputPersisted = $state(true);
   let copiedOutputError = $state("");
   let isCopiedOutputOpen = $state(false);
@@ -473,7 +480,14 @@ export function createWorkspaceState() {
 
   let presetState = $state<"idle" | "saved" | "error" | "full">("idle");
 
-  let draftHistory = $state<DraftHistorySnapshot[]>([]);
+  let draftHistory = $state.raw<DraftHistorySnapshot[]>([]);
+  let draftList = $state.raw<DraftListItem[]>([]);
+  let activeDraftId = $state<string>();
+  let draftSwitching = $state(false);
+  let draftRepository: DraftRepository | undefined;
+  let draftChannel: BroadcastChannel | undefined;
+  let listTurn = 0;
+  let copyTurn = 0;
 
   let draftHistoryState = $state<"idle" | "saved" | "error" | "full">("idle");
 
@@ -575,13 +589,14 @@ export function createWorkspaceState() {
   });
   const draftPersistence = createDraftPersistenceController({
     debounceMs: draftPersistDebounceMs,
-    getStorage: draftStorage,
-    getCurrent: () => ({
-      document: documentJson,
-      preferences: currentDraftPreferences(),
-      markdownDraft,
-    }),
+    getRepository: () => draftRepository,
+    getCurrent: currentDraftData,
     canPersist: () => canPersistDraft,
+    onChanged(id, saved) {
+      announceDraftChange(id, saved ? "draft" : "history");
+      if (saved) void refreshDraftList();
+      else void draftHistoryController.refresh(id);
+    },
     setState(value) {
       draftSaveState = value;
     },
@@ -592,20 +607,10 @@ export function createWorkspaceState() {
   });
   const draftHistoryController = createDraftHistoryController({
     autoIntervalMs: draftHistoryAutoIntervalMs,
-    getStorage: draftStorage,
-    getCurrent: () => ({
-      document: documentJson,
-      preferences: currentDraftPreferences(),
-      markdownDraft,
-    }),
-    cloneDocument: cloneDocumentContent,
-    clonePreferences: cloneDraftPreferences,
-    applySnapshot(value) {
-      replaceEditorDocument(value.document, value.preferences);
-      markdownDraft = value.markdownDraft ?? "";
-      resetMarkdownImportState();
-      cancelLlmGeneration();
-    },
+    getRepository: () => draftRepository,
+    getDraftId: () => activeDraftId,
+    getCurrent: currentDraftData,
+    onChanged: (id) => announceDraftChange(id, "history"),
     setHistory(value) {
       draftHistory = value;
     },
@@ -701,7 +706,7 @@ export function createWorkspaceState() {
         ? "저장 실패"
         : draftHistoryState === "full"
           ? "보관 초안은 30개까지 저장합니다. 기존 보관본을 삭제한 뒤 저장해 주세요."
-          : `보관 ${draftHistory.filter(isManualDraftSnapshot).length}/${maxSavedDraftCount} · 자동 ${draftHistory.filter((item) => !isManualDraftSnapshot(item)).length}/${maxDraftHistoryCount}`,
+          : `보관 ${draftHistory.filter((item) => !item.recovery && isManualDraftSnapshot(item)).length}/${maxSavedDraftCount} · 자동 ${draftHistory.filter((item) => !item.recovery && !isManualDraftSnapshot(item)).length}/${maxDraftHistoryCount}`,
   );
 
   const markdownImportStateLabel = $derived(
@@ -850,12 +855,13 @@ export function createWorkspaceState() {
       ) {
         return { error: false, message: "불러오기를 취소했습니다." };
       }
-      if (!checkpointCurrentDraftBeforeReplacement()) {
+      if (!(await checkpointCurrentDraftBeforeReplacement())) {
         return {
           error: true,
           message: "현재 글을 초안 기록에 보관하지 못했습니다. 먼저 파일로 저장해 주세요.",
         };
       }
+      if (isCancelled()) return cancelled;
       replaceEditorDocument(snapshot.document, snapshot.preferences);
       markdownDraft = snapshot.markdownDraft ?? "";
       resetMarkdownImportState();
@@ -888,26 +894,220 @@ export function createWorkspaceState() {
     invalidDraftDownloaded = true;
   }
 
-  function resumeDraftSaving() {
-    if (!invalidDraftRaw || (!invalidDraftBackupKey && !invalidDraftDownloaded)) {
-      return;
-    }
-
-    const storage = draftStorage();
-    if (!storage) {
-      return;
-    }
-
+  async function resumeDraftSaving() {
+    if (!invalidDraftRaw || (!invalidDraftBackupKey && !invalidDraftDownloaded)) return;
     try {
-      if (!invalidDraftBackupKey && storage.getItem(draftStorageKey) === invalidDraftRaw) {
-        storage.removeItem(draftStorageKey);
-        draftPersistence.seedObserved(null);
-      }
+      await draftRepository?.dismissInvalidLegacy();
       invalidDraftRaw = "";
-      canPersistDraft = true;
-      scheduleDraftPersist();
+      invalidDraftBackupKey = "";
     } catch {
-      // Keep the original draft and the warning visible when storage remains blocked.
+      storageLoadError = "손상된 초안의 복구 상태를 저장하지 못했습니다.";
+    }
+  }
+
+  function currentDraftData() {
+    return { document: documentJson, preferences: currentDraftPreferences(), markdownDraft };
+  }
+
+  type DraftSignal = { id: string; kind: "draft" | "history" | "copy" };
+  type OpenDraftView = DraftView & { pending?: DraftView["snapshot"] };
+
+  function exitStores() {
+    const stores: Storage[] = [];
+    const local = draftStorage();
+    if (local) stores.push(local);
+    try {
+      stores.push(window.sessionStorage);
+    } catch {
+      /* Persistent storage may still be available. */
+    }
+    return stores;
+  }
+
+  async function recoverExitedDraft(
+    repository: DraftRepository,
+    view: DraftView,
+    validate: (snapshot: DraftView["snapshot"]) => boolean,
+  ): Promise<OpenDraftView> {
+    let latest = view;
+    let pending: DraftView["snapshot"] | undefined;
+    for (const record of pendingDraftExits(view.entry.id, exitStores())) {
+      const { snapshot, id, revision, recoveryId } = record.pending;
+      if (!validate(snapshot)) continue;
+      if (draftFingerprint(latest.snapshot) === draftFingerprint(snapshot)) {
+        record.clear();
+        continue;
+      }
+      try {
+        const result = await repository.save(id, revision, snapshot, recoveryId);
+        record.clear();
+        latest = (await repository.get(id)) ?? latest;
+        pending = undefined;
+        announceDraftChange(id, result.saved ? "draft" : "history");
+      } catch {
+        if (!latest.entry.archived && latest.entry.revision === revision) pending = snapshot;
+        storageLoadError =
+          "종료 직전 편집을 아직 저장하지 못했습니다. 복구본은 브라우저에 남아 있습니다.";
+      }
+    }
+    return { ...latest, pending };
+  }
+
+  function announceDraftChange(id: string, kind: DraftSignal["kind"]) {
+    const message: DraftSignal = { id, kind };
+    try {
+      if (draftChannel) draftChannel.postMessage(message);
+      else
+        draftStorage()?.setItem(
+          draftWorkspaceSignalKey,
+          JSON.stringify({ ...message, nonce: createSnapshotId() }),
+        );
+    } catch {
+      // The database revision check still prevents overlapping saves.
+    }
+  }
+
+  async function refreshDraftList() {
+    const turn = ++listTurn;
+    try {
+      const entries = await draftRepository?.list();
+      if (entries && turn === listTurn) draftList = entries;
+    } catch {
+      // Retain the last list if storage becomes unavailable.
+    }
+  }
+
+  async function receiveDraftChange({ id, kind }: DraftSignal) {
+    if (kind === "draft") {
+      void refreshDraftList();
+      if (id === activeDraftId && canPersistDraft) await draftPersistence.observeExternal(id);
+      if (id === activeDraftId && draftSaveState === "conflict")
+        void draftHistoryController.refresh(id);
+    }
+    if (id !== activeDraftId) return;
+    if (kind === "history") void draftHistoryController.refresh(id);
+    if (kind !== "copy") return;
+    const turn = ++copyTurn;
+    try {
+      const output = await draftRepository?.getCopy(id);
+      if (id !== activeDraftId || turn !== copyTurn) return;
+      lastCopiedOutput = output;
+      copiedOutputPersisted = true;
+      copiedOutputError = "";
+      savedOutputCopyState = "idle";
+    } catch {
+      // Keep the last visible copy on a failed read.
+    }
+  }
+
+  function installDraft(view: OpenDraftView, current: Editor) {
+    const source = view.pending ?? view.snapshot;
+    const next = current.schema.nodeFromJSON(source.document);
+    next.check();
+    current.view.updateState(EditorState.create({ doc: next, plugins: current.state.plugins }));
+    activeDraftId = view.entry.id;
+    applyDraftPreferences(source.preferences);
+    markdownDraft = source.markdownDraft ?? "";
+    invalidDraftRaw = view.invalidLegacy ?? "";
+    invalidDraftBackupKey = view.invalidLegacy ? "indexeddb" : "";
+    invalidDraftDownloaded = false;
+    resetMarkdownImportState();
+    cancelLlmGeneration();
+    activeToolPanel = null;
+    isLinkPanelOpen = false;
+    isCopiedOutputOpen = false;
+    failedCopyOutput = undefined;
+    copyTurn += 1;
+    lastCopiedOutput = view.copiedOutput;
+    copiedOutputPersisted = true;
+    copiedOutputError = "";
+    savedOutputCopyState = "idle";
+    draftHistoryController.initialize(view.history);
+    draftPersistence.accept(view);
+    refreshEditorState(current);
+    documentReplacementVersion += 1;
+  }
+
+  async function changeOpenDraft(
+    action: (repository: DraftRepository, id: string) => Promise<DraftView | undefined>,
+    preserveConflict = false,
+  ) {
+    const repository = draftRepository;
+    const current = editor;
+    const id = activeDraftId;
+    if (!repository || !current || !id || draftSwitching) return;
+    draftSwitching = true;
+    storageLoadError = "";
+    current.setEditable(false, false);
+    const fingerprint = currentDraftHistoryFingerprint();
+    try {
+      const saved = await draftPersistence.flush();
+      if ((!saved && !preserveConflict) || currentDraftHistoryFingerprint() !== fingerprint) {
+        storageLoadError = "현재 글을 저장하지 못했습니다. 글을 저장한 뒤 다시 시도해 주세요.";
+        return;
+      }
+      const selected = await action(repository, id);
+      if (!selected || current.isDestroyed || activeDraftId !== id) return;
+      const view = await recoverExitedDraft(repository, selected, (snapshot) =>
+        validateStoredDocument(snapshot.document),
+      );
+      if (current.isDestroyed || activeDraftId !== id) return;
+      if (currentDraftHistoryFingerprint() !== fingerprint) {
+        await repository.select(id);
+        storageLoadError = "전환 중 편집 내용이 바뀌었습니다. 글을 저장한 뒤 다시 시도해 주세요.";
+        return;
+      }
+      installDraft(view, current);
+    } catch {
+      storageLoadError = "저장함을 변경하지 못했습니다. 열려 있는 글은 그대로 유지됩니다.";
+    } finally {
+      if (!current.isDestroyed) current.setEditable(true, false);
+      draftSwitching = false;
+      void refreshDraftList();
+    }
+  }
+
+  async function openDraft(id: string) {
+    if (id === activeDraftId) return;
+    await changeOpenDraft(async (repository) => {
+      const view = await repository.select(id);
+      if (!view) throw new Error("Draft is unavailable.");
+      return view;
+    });
+  }
+
+  async function createNewDraft() {
+    await changeOpenDraft(async (repository) => {
+      const view = await repository.create(createEmptyDraftSnapshot());
+      announceDraftChange(view.entry.id, "draft");
+      return view;
+    });
+  }
+
+  function createEmptyDraftSnapshot() {
+    const empty = editor?.schema.nodeFromJSON(emptyDocument).toJSON() ?? emptyDocument;
+    return createDraftSnapshot(empty, defaultDraftPreferences());
+  }
+
+  async function setDraftArchived(entry: DraftListItem, archived: boolean) {
+    const repository = draftRepository;
+    if (!repository || !activeDraftId || draftSwitching) return;
+    const fallback = createEmptyDraftSnapshot();
+    if (entry.id === activeDraftId && archived) {
+      await changeOpenDraft(async (repo, id) => {
+        const view = await repo.archive(id, true, id, draftPersistence.revision, fallback);
+        announceDraftChange(id, "draft");
+        return view;
+      });
+      return;
+    }
+    try {
+      await repository.archive(entry.id, archived, activeDraftId, entry.revision, fallback);
+      announceDraftChange(entry.id, "draft");
+    } catch {
+      storageLoadError = "글의 보관 상태를 바꾸지 못했습니다. 목록을 다시 확인해 주세요.";
+    } finally {
+      void refreshDraftList();
     }
   }
 
@@ -1096,8 +1296,16 @@ export function createWorkspaceState() {
     return draftHistoryController.currentFingerprint();
   }
 
-  function checkpointCurrentDraftBeforeReplacement() {
-    return draftHistoryController.checkpointBeforeReplacement();
+  async function checkpointCurrentDraftBeforeReplacement() {
+    if (draftSwitching) return false;
+    const id = activeDraftId;
+    const fingerprint = currentDraftHistoryFingerprint();
+    return (
+      (await draftHistoryController.checkpointBeforeReplacement()) &&
+      !draftSwitching &&
+      activeDraftId === id &&
+      currentDraftHistoryFingerprint() === fingerprint
+    );
   }
 
   function draftHistorySummary(snapshot: DraftHistorySnapshot) {
@@ -1326,28 +1534,30 @@ export function createWorkspaceState() {
     draftHistoryController.maybeSaveAutomatic();
   }
 
-  function restoreDraftHistorySnapshot(snapshot: DraftHistorySnapshot) {
+  async function restoreDraftHistorySnapshot(snapshot: DraftHistorySnapshot) {
     if (!validateStoredDocument(snapshot.document)) return;
-    if (!draftHistoryController.restore(snapshot))
+    if (!(await checkpointCurrentDraftBeforeReplacement())) {
       storageLoadError = "현재 글을 초안 기록에 보관하지 못했습니다. 현재 글은 그대로 유지됩니다.";
-  }
-
-  function saveDraftHistoryRename(id: string) {
-    if (!isRenaming("draft", id)) {
       return;
     }
-
-    if (draftHistoryController.rename(id, renameDraft)) cancelRename();
+    replaceEditorDocument(snapshot.document, snapshot.preferences);
+    markdownDraft = snapshot.markdownDraft ?? "";
+    resetMarkdownImportState();
+    cancelLlmGeneration();
+    draftHistoryController.markBaseline();
   }
 
-  function deleteDraftHistory(id: string) {
-    if (!draftHistoryController.remove(id)) return;
-    if (isRenaming("draft", id)) {
-      cancelRename();
-    }
+  async function saveDraftHistoryRename(id: string) {
+    if (!isRenaming("draft", id)) return;
+    if (await draftHistoryController.rename(id, renameDraft)) cancelRename();
   }
 
-  function importMarkdownDraft() {
+  async function deleteDraftHistory(id: string) {
+    if (!(await draftHistoryController.remove(id))) return;
+    if (isRenaming("draft", id)) cancelRename();
+  }
+
+  async function importMarkdownDraft() {
     if (!markdownDraft.trim()) {
       markdownImportState = "error";
       markdownImportError = "비어 있음";
@@ -1390,7 +1600,7 @@ export function createWorkspaceState() {
       return;
     }
 
-    if (!checkpointCurrentDraftBeforeReplacement()) {
+    if (!(await checkpointCurrentDraftBeforeReplacement())) {
       markdownImportState = "error";
       markdownImportError = "복구 지점 저장 실패";
       return;
@@ -1419,9 +1629,9 @@ export function createWorkspaceState() {
     presetController.save();
   }
 
-  function applyPreset(preset: PresetSnapshot) {
+  async function applyPreset(preset: PresetSnapshot) {
     if (!validateStoredDocument(preset.document)) return;
-    if (!presetController.apply(preset))
+    if (!(await presetController.apply(preset)))
       storageLoadError = "현재 글을 초안 기록에 보관하지 못했습니다. 현재 글은 그대로 유지됩니다.";
   }
 
@@ -1471,6 +1681,7 @@ export function createWorkspaceState() {
   function capturePublication(): PublicationSnapshot {
     return {
       document: documentSnapshot,
+      draftId: activeDraftId,
       options: exportOptions(),
       preferences: untrack(currentDraftPreferences),
     };
@@ -1478,6 +1689,7 @@ export function createWorkspaceState() {
 
   function matchesCurrentPublication(snapshot: PublicationSnapshot) {
     return (
+      snapshot.draftId === activeDraftId &&
       snapshot.document === documentSnapshot &&
       JSON.stringify(snapshot.options) === JSON.stringify(exportOptions())
     );
@@ -1520,74 +1732,113 @@ export function createWorkspaceState() {
   }
 
   function flushScheduledDraftPersist() {
-    draftPersistence.flush();
+    return draftPersistence.flush();
   }
 
-  function retryDraftSave() {
-    draftPersistence.retry();
-  }
-
-  function observeDraftStorageChange(raw: string | null) {
-    draftPersistence.observeExternal(raw);
-  }
-
-  function loadOtherTabDraft() {
-    const storage = draftStorage();
-    if (!storage || !editor || draftSaveState !== "conflict") {
+  async function retryDraftSave() {
+    if (activeDraftId) {
+      await draftPersistence.flush();
       return;
     }
-
-    let raw: string | null;
+    const current = editor;
+    if (!current || draftSwitching) return;
+    draftSwitching = true;
     try {
-      raw = storage.getItem(draftStorageKey);
+      const repository = createDraftRepository(window.indexedDB, draftStorage());
+      draftRepository?.close();
+      draftRepository = repository;
+      const data = currentDraftData();
+      const saved = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
+      const stored = await repository.initialize(saved, (snapshot) => {
+        try {
+          current.schema.nodeFromJSON(snapshot.document).check();
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (current.isDestroyed || draftRepository !== repository) return;
+      const latest = currentDraftData();
+      const latestSnapshot = createDraftSnapshot(
+        latest.document,
+        latest.preferences,
+        latest.markdownDraft,
+      );
+      const newDraft = draftFingerprint(latest) !== draftFingerprint(stored.snapshot);
+      const view = newDraft ? await repository.create(latestSnapshot) : stored;
+      if (current.isDestroyed || draftRepository !== repository) return;
+      if (newDraft) announceDraftChange(view.entry.id, "draft");
+      const copy = lastCopiedOutput;
+      if (copy && !view.copiedOutput) {
+        try {
+          await repository.writeCopy(view.entry.id, copy);
+          view.copiedOutput = copy;
+        } catch {
+          /* Draft storage and copy storage can fail independently. */
+        }
+      }
+      const stillEditing = draftFingerprint(currentDraftData()) !== draftFingerprint(latest);
+      if (stillEditing) {
+        activeDraftId = view.entry.id;
+        draftPersistence.accept(view);
+        draftHistoryController.initialize(view.history);
+      } else {
+        installDraft(view, current);
+      }
+      canPersistDraft = true;
+      storageLoadError = "";
+      void refreshDraftList();
     } catch {
-      return;
+      storageLoadError =
+        "브라우저 초안 저장소를 열지 못했습니다. 초안 파일로 글을 보관할 수 있습니다.";
+    } finally {
+      draftSwitching = false;
     }
-    const remote = raw ? parseDraftSnapshot(raw) : undefined;
-    if (!remote) {
-      return;
-    }
-    try {
-      editor.schema.nodeFromJSON(remote.document).check();
-    } catch {
-      return;
-    }
-    if (!checkpointCurrentDraftBeforeReplacement()) {
-      return;
-    }
+  }
 
-    draftPersistence.acceptRemote(raw, remote);
-    replaceEditorDocument(remote.document, remote.preferences);
-    markdownDraft = remote.markdownDraft ?? "";
-    resetMarkdownImportState();
-    cancelLlmGeneration();
+  async function loadOtherTabDraft() {
+    const id = activeDraftId;
+    if (!draftRepository || !id || !editor || draftSaveState !== "conflict") return;
+    const fingerprint = currentDraftHistoryFingerprint();
+    if (!(await checkpointCurrentDraftBeforeReplacement())) return;
+    try {
+      const remote = await draftRepository.read(id);
+      if (
+        !remote ||
+        activeDraftId !== id ||
+        fingerprint !== currentDraftHistoryFingerprint() ||
+        !validateStoredDocument(remote.snapshot.document)
+      )
+        return;
+      if (remote.entry.archived) {
+        storageLoadError =
+          "다른 탭에서 이 글을 보관했습니다. 복구 기록이나 초안 파일로 편집본을 보관할 수 있습니다.";
+        return;
+      }
+      draftPersistence.accept(remote);
+      replaceEditorDocument(remote.snapshot.document, remote.snapshot.preferences);
+      markdownDraft = remote.snapshot.markdownDraft ?? "";
+      resetMarkdownImportState();
+      cancelLlmGeneration();
+    } catch {
+      storageLoadError = "다른 탭의 글을 불러오지 못했습니다.";
+    }
   }
 
   function overwriteOtherTabDraft() {
-    const storage = draftStorage();
-    if (!storage || draftSaveState !== "conflict") {
-      return;
-    }
+    void draftPersistence.overwrite();
+  }
 
-    const recovered = readDraftSnapshotWithRecovery(storage, (snapshot) => {
-      try {
-        editor?.schema.nodeFromJSON(snapshot.document).check();
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    if (recovered.invalidRaw && !recovered.backupKey) {
-      return;
-    }
-    let raw: string | null;
-    try {
-      raw = storage.getItem(draftStorageKey);
-    } catch {
-      return;
-    }
-    draftPersistence.overwriteBaseline(raw);
-    draftPersistence.persistCurrent();
+  async function saveConflictAsDraft() {
+    if (draftSaveState !== "conflict") return;
+    await changeOpenDraft(async (repository) => {
+      const { document, preferences, markdownDraft } = currentDraftData();
+      const view = await repository.create(
+        createDraftSnapshot(document, preferences, markdownDraft),
+      );
+      announceDraftChange(view.entry.id, "draft");
+      return view;
+    }, true);
   }
 
   function normalizeBlockLabel(value: unknown) {
@@ -2781,12 +3032,12 @@ export function createWorkspaceState() {
     editorCommands.setFontFamily(value);
   }
 
-  function resetDraft() {
+  async function resetDraft() {
     if (!window.confirm("현재 글을 모두 지우고 빈 문서로 초기화할까?")) {
       return;
     }
 
-    if (!checkpointCurrentDraftBeforeReplacement()) {
+    if (!(await checkpointCurrentDraftBeforeReplacement())) {
       return;
     }
 
@@ -2797,12 +3048,12 @@ export function createWorkspaceState() {
     draftHistoryController.markBaseline();
   }
 
-  function applyExampleTemplate() {
+  async function applyExampleTemplate() {
     if (!window.confirm("현재 글을 예시 템플릿으로 바꿀까?")) {
       return;
     }
 
-    if (!checkpointCurrentDraftBeforeReplacement()) {
+    if (!(await checkpointCurrentDraftBeforeReplacement())) {
       return;
     }
     replaceEditorDocument(sampleDocument, defaultDraftPreferences());
@@ -2812,10 +3063,10 @@ export function createWorkspaceState() {
     draftHistoryController.markBaseline();
   }
 
-  function applyWritingTemplate(id: WritingTemplateId) {
+  async function applyWritingTemplate(id: WritingTemplateId) {
     const template = writingTemplates.find((item) => item.id === id);
     if (!template || !window.confirm(`현재 글을 ${template.label} 템플릿으로 바꿀까요?`)) return;
-    if (!checkpointCurrentDraftBeforeReplacement()) return;
+    if (!(await checkpointCurrentDraftBeforeReplacement())) return;
     replaceEditorDocument(createWritingTemplate(id), defaultDraftPreferences());
     isLinkPanelOpen = false;
     linkDraft = "";
@@ -2903,10 +3154,26 @@ export function createWorkspaceState() {
       channel,
     );
     if (!output) return;
-    lastCopiedOutput = output;
-    copiedOutputPersisted = writeCopiedOutput(draftStorage(), output);
-    copiedOutputError = "";
-    savedOutputCopyState = "idle";
+    const id = snapshot.draftId;
+    const turn = id === activeDraftId ? ++copyTurn : copyTurn;
+    if (id === activeDraftId) {
+      lastCopiedOutput = output;
+      copiedOutputError = "";
+      savedOutputCopyState = "idle";
+    }
+    if (!id || !draftRepository) {
+      copiedOutputPersisted = false;
+      return;
+    }
+    void draftRepository.writeCopy(id, output).then(
+      () => {
+        announceDraftChange(id, "copy");
+        if (id === activeDraftId && turn === copyTurn) copiedOutputPersisted = true;
+      },
+      () => {
+        if (id === activeDraftId && turn === copyTurn) copiedOutputPersisted = false;
+      },
+    );
   }
 
   async function copySavedOutput() {
@@ -2929,7 +3196,7 @@ export function createWorkspaceState() {
     });
   }
 
-  function restoreCopiedOutput() {
+  async function restoreCopiedOutput() {
     const output = lastCopiedOutput;
     if (!output) return;
     if (!validateStoredDocument(output.draft.document)) {
@@ -2942,7 +3209,7 @@ export function createWorkspaceState() {
       )
     )
       return;
-    if (!checkpointCurrentDraftBeforeReplacement()) {
+    if (!(await checkpointCurrentDraftBeforeReplacement())) {
       copiedOutputError = "현재 글을 초안 기록에 보관하지 못했습니다. 먼저 파일로 저장해 주세요.";
       return;
     }
@@ -2952,14 +3219,22 @@ export function createWorkspaceState() {
     copiedOutputError = "";
   }
 
-  function forgetCopiedOutput() {
-    if (!clearCopiedOutput(draftStorage())) {
-      copiedOutputError = "복사 기록을 지우지 못했습니다. 브라우저 저장소를 확인해 주세요.";
-      return;
+  async function forgetCopiedOutput() {
+    const id = activeDraftId;
+    const turn = ++copyTurn;
+    try {
+      if (id && draftRepository) {
+        await draftRepository.writeCopy(id);
+        announceDraftChange(id, "copy");
+      }
+      if (id !== activeDraftId || turn !== copyTurn) return;
+      lastCopiedOutput = undefined;
+      isCopiedOutputOpen = false;
+      copiedOutputError = "";
+    } catch {
+      if (id === activeDraftId)
+        copiedOutputError = "복사 기록을 지우지 못했습니다. 브라우저 저장소를 확인해 주세요.";
     }
-    lastCopiedOutput = undefined;
-    isCopiedOutputOpen = false;
-    copiedOutputError = "";
   }
 
   async function copyLlmAuthoringGuide() {
@@ -3000,8 +3275,10 @@ export function createWorkspaceState() {
     llmModels.dispose();
     clearScheduledPreviewRender();
     exportSession.dispose();
-    flushScheduledDraftPersist();
-    draftPersistence.dispose();
+    void flushScheduledDraftPersist().finally(() => {
+      draftPersistence.dispose();
+      draftRepository?.close();
+    });
     draftHistoryController.dispose();
     presetController.dispose();
   });
@@ -3010,20 +3287,32 @@ export function createWorkspaceState() {
     let mountedEditor: Editor | undefined;
     let settleEditorCreation: (() => void) | undefined;
     const closeFloatingMenus = () => closeCodeLineContextMenu();
-    const flushDraftOnPageExit = () => flushScheduledDraftPersist();
+    const flushDraftOnPageExit = () => {
+      const pending = draftPersistence.captureExit();
+      const clear = pending && stageDraftExit(pending, exitStores());
+      void flushScheduledDraftPersist().then((saved) => {
+        if (saved) clear?.();
+      });
+    };
+    try {
+      draftChannel = new BroadcastChannel(draftWorkspaceSignalKey);
+      draftChannel.onmessage = (event: MessageEvent<DraftSignal>) => {
+        void receiveDraftChange(event.data);
+      };
+    } catch {
+      // A lightweight storage event carries the notification when needed.
+    }
     const handleDraftStorageEvent = (event: StorageEvent) => {
-      if (event.key === copiedOutputStorageKey || event.key === null) {
-        lastCopiedOutput = readCopiedOutput(draftStorage());
-        copiedOutputPersisted = true;
-        copiedOutputError = "";
-        savedOutputCopyState = "idle";
-      }
       if (event.key === writingDefaultsStorageKey || event.key === null) {
         rememberedWritingAppearance = readWritingDefaults(draftStorage());
         writingDefaultsStatus = "idle";
       }
-      if (event.key === draftStorageKey && canPersistDraft) {
-        observeDraftStorageChange(event.newValue);
+      if (event.key === draftWorkspaceSignalKey && event.newValue) {
+        try {
+          void receiveDraftChange(JSON.parse(event.newValue) as DraftSignal);
+        } catch {
+          /* Ignore unrelated writes. */
+        }
       }
     };
     const flushDraftWhenHidden = () => {
@@ -3085,7 +3374,6 @@ export function createWorkspaceState() {
     window.addEventListener("storage", handleDraftStorageEvent);
     document.addEventListener("visibilitychange", flushDraftWhenHidden);
     refreshPresetSnapshots();
-    draftHistoryController.initialize();
 
     async function mountEditor() {
       const [{ Editor, getSchema }, { createEditorExtensions }] = await Promise.all([
@@ -3100,34 +3388,61 @@ export function createWorkspaceState() {
       const extensions = createEditorExtensions();
       const schema = getSchema(extensions);
       const storage = draftStorage();
-      lastCopiedOutput = readCopiedOutput(storage);
       rememberedWritingAppearance = readWritingDefaults(storage);
-      const draftRead = storage
-        ? readDraftSnapshotWithRecovery(storage, (snapshot) => {
-            try {
-              schema.nodeFromJSON(snapshot.document).check();
-              return true;
-            } catch {
-              return false;
-            }
-          })
-        : {};
-      let observedRaw: string | null;
+      const validate = (snapshot: { document: JSONContent }) => {
+        try {
+          schema.nodeFromJSON(snapshot.document).check();
+          return true;
+        } catch {
+          return false;
+        }
+      };
       try {
-        observedRaw = storage?.getItem(draftStorageKey) ?? null;
+        draftRepository?.close();
+        const repository = createDraftRepository(window.indexedDB, storage);
+        draftRepository = repository;
+        const view = await recoverExitedDraft(
+          repository,
+          await repository.initialize(
+            createDraftSnapshot(
+              schema.nodeFromJSON(sampleDocument).toJSON(),
+              defaultDraftPreferences(),
+            ),
+            validate,
+          ),
+          validate,
+        );
+        if (editorMountController.isDisposed || !editorHost) return;
+        if (!validate(view.snapshot)) throw new Error("Unsupported saved document.");
+        activeDraftId = view.entry.id;
+        lastCopiedOutput = view.copiedOutput;
+        invalidDraftRaw = view.invalidLegacy ?? "";
+        invalidDraftBackupKey = view.invalidLegacy ? "indexeddb" : "";
+        draftHistoryController.initialize(view.history);
+        draftPersistence.accept(view);
+        const source = view.pending ?? view.snapshot;
+        documentSnapshot = snapshotJson(source.document);
+        applyDraftPreferences(source.preferences);
+        markdownDraft = source.markdownDraft ?? "";
+        void refreshDraftList();
       } catch {
-        observedRaw = null;
-      }
-      draftPersistence.seedObserved(observedRaw);
-      invalidDraftRaw = draftRead.invalidRaw ?? "";
-      invalidDraftBackupKey = draftRead.backupKey ?? "";
-      if (draftRead.snapshot) {
-        documentSnapshot = snapshotJson(cloneDocumentContent(draftRead.snapshot.document));
-        applyDraftPreferences(cloneDraftPreferences(draftRead.snapshot.preferences));
-        markdownDraft = draftRead.snapshot.markdownDraft ?? "";
-        draftPersistence.acceptRemote(observedRaw, draftRead.snapshot);
-      } else {
-        applyDraftPreferences(defaultDraftPreferences());
+        if (editorMountController.isDisposed || !editorHost) return;
+        let legacy;
+        try {
+          const raw = storage?.getItem(draftStorageKey);
+          legacy = raw ? parseDraftSnapshot(raw) : undefined;
+        } catch {
+          /* Missing storage still leaves an editable sample. */
+        }
+        if (legacy && validate(legacy)) {
+          documentSnapshot = snapshotJson(legacy.document);
+          applyDraftPreferences(legacy.preferences);
+          markdownDraft = legacy.markdownDraft ?? "";
+        }
+        lastCopiedOutput = readCopiedOutput(storage);
+        draftSaveState = "error";
+        storageLoadError =
+          "브라우저 초안 저장소를 열지 못했습니다. 초안 파일로 글을 보관할 수 있습니다.";
       }
 
       let resolveCreation!: () => void;
@@ -3202,7 +3517,7 @@ export function createWorkspaceState() {
           try {
             editor = current;
             refreshEditorState(current);
-            canPersistDraft = !invalidDraftRaw || Boolean(invalidDraftBackupKey);
+            canPersistDraft = Boolean(activeDraftId);
             resolveCreation();
           } catch (error) {
             current.destroy();
@@ -3275,6 +3590,8 @@ export function createWorkspaceState() {
       window.removeEventListener("pagehide", flushDraftOnPageExit);
       window.removeEventListener("storage", handleDraftStorageEvent);
       document.removeEventListener("visibilitychange", flushDraftWhenHidden);
+      draftChannel?.close();
+      draftChannel = undefined;
       window.removeEventListener("pointerdown", closePanelsOnOutsidePointer);
       mountedEditor?.destroy();
     };
@@ -3565,6 +3882,7 @@ export function createWorkspaceState() {
     insertPaletteBlock,
     loadOtherTabDraft,
     overwriteOtherTabDraft,
+    saveConflictAsDraft,
     get draftSaveState() {
       return draftSaveState;
     },
@@ -4056,6 +4374,18 @@ export function createWorkspaceState() {
     saveDraftHistorySnapshot,
     maybeSaveAutomaticDraftHistory,
     restoreDraftHistorySnapshot,
+    get draftList() {
+      return draftList;
+    },
+    get activeDraftId() {
+      return activeDraftId;
+    },
+    get draftSwitching() {
+      return draftSwitching;
+    },
+    openDraft,
+    createNewDraft,
+    setDraftArchived,
     saveDraftHistoryRename,
     deleteDraftHistory,
     resetMarkdownImportState,
@@ -4218,7 +4548,6 @@ export function createWorkspaceState() {
     defaultCalloutToneColor,
     defaultCalloutToneColors,
     normalizeCalloutToneColor,
-    clearDraftSnapshot,
     maxDraftHistoryCount,
     readDraftSnapshot,
     ctaGroupLayoutOptions,

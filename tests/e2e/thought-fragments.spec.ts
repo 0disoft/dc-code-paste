@@ -1,3 +1,4 @@
+import { readActiveDraft, seedDraftContent } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 type ClipboardWindow = typeof window & { copiedDocuments: string[] };
@@ -541,35 +542,33 @@ test("renders only expanded usage details while keeping large histories searchab
   await setup(page);
   const original = await page.locator(".article-editor").textContent();
   const originalHtml = await copied(page, 1);
-  await page.evaluate(() => {
-    const key = "dc-code-paste:draft:v1";
-    const snapshot = JSON.parse(localStorage.getItem(key)!);
-    snapshot.document.attrs = {
-      ...snapshot.document.attrs,
-      thoughtFragments: Array.from({ length: 16 }, (_, fragment) => ({
-        id: `fixture-fragment-${fragment}`,
-        text: `보관 조각 ${fragment + 1}`,
-        createdAt: new Date().toISOString(),
-        uses: Array.from({ length: 8 }, (_, use) => ({
-          id: `fixture-use-${fragment}-${use}`,
-          kind: "prose",
-          parts: Array.from({ length: 128 }, (_, part) => ({
-            id: `fixture-part-${fragment}-${use}-${part}`,
-            text:
-              fragment === 0 && use === 0 && part === 0
-                ? "원래 문장"
-                : `기록 ${fragment + 1}-${use + 1}-${part + 1}`,
-          })),
+  const snapshot = (await readActiveDraft(page))!;
+  snapshot.document.attrs = {
+    ...snapshot.document.attrs,
+    thoughtFragments: Array.from({ length: 16 }, (_, fragment) => ({
+      id: `fixture-fragment-${fragment}`,
+      text: `보관 조각 ${fragment + 1}`,
+      createdAt: new Date().toISOString(),
+      uses: Array.from({ length: 8 }, (_, use) => ({
+        id: `fixture-use-${fragment}-${use}`,
+        kind: "prose",
+        parts: Array.from({ length: 128 }, (_, part) => ({
+          id: `fixture-part-${fragment}-${use}-${part}`,
+          text:
+            fragment === 0 && use === 0 && part === 0
+              ? "원래 문장"
+              : `기록 ${fragment + 1}-${use + 1}-${part + 1}`,
         })),
       })),
-    };
-    const first = snapshot.document.content.find(
-      (node: { type: string }) => node.type === "paragraph",
-    );
-    first.attrs = { ...first.attrs, thoughtFragmentAnchors: ["fixture-part-0-0-0"] };
-    snapshot.updatedAt = new Date().toISOString();
-    localStorage.setItem(key, JSON.stringify(snapshot));
-  });
+    })),
+  };
+  const anchorParagraph = snapshot.document.content!.find((node) => node.type === "paragraph")!;
+  anchorParagraph.attrs = {
+    ...anchorParagraph.attrs,
+    thoughtFragmentAnchors: ["fixture-part-0-0-0"],
+  };
+  snapshot.updatedAt = new Date().toISOString();
+  await seedDraftContent(page, snapshot);
   await page.reload();
   const editor = page.locator(".article-editor");
   await expect(editor).toContainText("생각을 담는 글");

@@ -1,3 +1,4 @@
+import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -22,12 +23,8 @@ for (const mobile of [false, true]) {
       await page.goto("./");
       const editor = page.locator(".article-editor");
       await expect(editor).toContainText("DC-CODE-PASTE");
-      await expect
-        .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1")))
-        .not.toBeNull();
-      const snapshot = await page.evaluate(() =>
-        JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!),
-      );
+      await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+      const snapshot = (await readActiveDraft(page))!;
       snapshot.document = {
         type: "doc",
         content: [
@@ -69,7 +66,7 @@ for (const mobile of [false, true]) {
         page.getByRole("button", { name: "초안 파일 불러오기", exact: true }),
       ).toBeEnabled();
       await expect(page.locator("#storage-panel").getByRole("alert")).toHaveCount(0);
-      snapshot.document.content[0].content[0].text = "NEW_FILE_CONTENT";
+      snapshot.document.content![0].content![0].text = "NEW_FILE_CONTENT";
       await page.getByLabel("초안 JSON 파일", { exact: true }).setInputFiles({
         name: "new-draft.json",
         mimeType: "application/json",

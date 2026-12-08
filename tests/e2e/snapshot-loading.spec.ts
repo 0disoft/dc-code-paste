@@ -1,3 +1,4 @@
+import { readWorkspaceRaw, readActiveDraft, seedDraftHistory } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
 for (const kind of ["preset", "history"] as const) {
@@ -9,14 +10,12 @@ for (const kind of ["preset", "history"] as const) {
       await page.goto("./");
       const editor = page.locator(".article-editor");
       await expect(editor).toContainText("DC-CODE-PASTE");
-      await expect
-        .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1")))
-        .not.toBeNull();
-      await page.evaluate((kind) => {
-        const saved = JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!);
+      await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+      const prior = (await readActiveDraft(page))!;
+      const makeRecords = (saved: typeof prior) => {
         const snapshot = {
           ...saved,
-          version: kind === "preset" ? 1 : 2,
+          version: 2 as const,
           id: "unreadable-snapshot",
           name: "읽을 수 없는 글",
           createdAt: saved.updatedAt,
@@ -47,25 +46,33 @@ for (const kind of ["preset", "history"] as const) {
           preferences: {
             ...saved.preferences,
             bodyFontFamily: "Georgia",
-            documentTheme: "darkEditorial",
+            documentTheme: "darkEditorial" as const,
           },
         };
-        if (kind === "preset")
-          localStorage.setItem(
-            "dc-code-paste:presets:v1",
-            JSON.stringify({ version: 1, presets: [snapshot, valid] }),
-          );
-        else
-          localStorage.setItem("dc-code-paste:draft-history:v1", JSON.stringify([snapshot, valid]));
-      }, kind);
+        return [snapshot, valid];
+      };
+      const records = makeRecords(prior);
+      if (kind === "preset") {
+        await page.evaluate(
+          (entries) =>
+            localStorage.setItem(
+              "dc-code-paste:presets:v1",
+              JSON.stringify({
+                version: 1,
+                presets: entries.map((entry) => ({ ...entry, version: 1 })),
+              }),
+            ),
+          records,
+        );
+      } else {
+        await seedDraftHistory(page, records);
+      }
       await page.reload();
       await expect(editor).toContainText("DC-CODE-PASTE");
       await expect(page.locator(".topbar-status")).toContainText("저장됨");
       const original = await editor.textContent();
-      const saved = await page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1"));
-      const history = await page.evaluate(() =>
-        localStorage.getItem("dc-code-paste:draft-history:v1"),
-      );
+      const saved = await readWorkspaceRaw(page, "content");
+      const history = await readWorkspaceRaw(page, "history");
       await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
       await page.getByRole("menuitem", { name: "저장함", exact: true }).click();
       await page
@@ -79,10 +86,8 @@ for (const kind of ["preset", "history"] as const) {
       );
       expect(await editor.textContent()).toBe(original);
       await expect(editor).not.toContainText("INVALID_NESTING");
-      expect(await page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1"))).toBe(saved);
-      expect(
-        await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1")),
-      ).toBe(history);
+      expect(await readWorkspaceRaw(page, "content")).toBe(saved);
+      expect(await readWorkspaceRaw(page, "history")).toBe(history);
       await page
         .locator(kind === "preset" ? ".preset-item" : ".draft-history-item")
         .filter({ hasText: "정상 글" })

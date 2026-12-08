@@ -46,6 +46,7 @@ export type DraftHistorySnapshot = DraftSnapshot & {
   createdAt: string;
   name?: string;
   kind?: "manual" | "automatic";
+  recovery?: true;
 };
 
 export function isManualDraftSnapshot(snapshot: Pick<DraftHistorySnapshot, "kind" | "name">) {
@@ -212,7 +213,7 @@ export function normalizeDraftPreferences(value: unknown): DraftPreferences | un
   };
 }
 
-function createSnapshotId() {
+export function createSnapshotId() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }

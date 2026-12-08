@@ -1,3 +1,4 @@
+import { readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 type ClipboardWindow = typeof window & { copiedDocuments: string[] };
@@ -30,10 +31,8 @@ test("keeps a non-paragraph ending unchanged when saving purpose and reading not
   const editor = page.locator(".article-editor");
   await expect(editor).toContainText("DC-CODE-PASTE");
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
-  const content = await page.evaluate(
-    () => JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!).document.content,
-  );
-  expect(content.at(-1).type).not.toBe("paragraph");
+  const content = (await readActiveDraft(page))!.document.content;
+  expect(content?.at(-1)?.type).not.toBe("paragraph");
   const copy = page.locator('[data-copy-trigger="preview"]');
   await copy.click();
   await expect
@@ -44,11 +43,7 @@ test("keeps a non-paragraph ending unchanged when saving purpose and reading not
   await dialog.getByRole("textbox").fill("先に伝えたいことを確認する");
   await dialog.getByRole("button", { name: "목적 저장", exact: true }).click();
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
-  expect(
-    await page.evaluate(
-      () => JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!).document.content,
-    ),
-  ).toEqual(content);
+  expect((await readActiveDraft(page))!.document.content).toEqual(content);
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "처음부터 읽어보기", exact: true }).click();
   const reader = page.getByRole("region", { name: "처음부터 읽어보기", exact: true });

@@ -1,7 +1,7 @@
+import { readWorkspaceRaw } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-const outputKey = "dc-code-paste:last-copied-output:v1";
 type CapturedClipboard = typeof window & {
   copiedHtml: string;
   copiedText: string;
@@ -61,10 +61,8 @@ for (const mobile of [false, true]) {
       '# 복사 당시\n\n**기억할 문장** [자료](https://example.com/source)\n\n```js\nconsole.log("original");\n```',
     );
     await page.locator('[data-copy-trigger="preview"]').click();
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-      .not.toBeNull();
-    const output = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), outputKey);
+    await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
+    const output = JSON.parse((await readWorkspaceRaw(page, "copies"))!);
     expect(output.html).toBe(await page.evaluate(() => (window as CapturedClipboard).copiedHtml));
     const originalText = await editor.textContent();
     await applyMarkdown(page, "# 수정한 글\n\n새롭게 덧붙인 문장");
@@ -101,13 +99,11 @@ for (const mobile of [false, true]) {
     await expect(dialog).not.toBeVisible();
     await expect(editor).toHaveText(originalText!);
     await expect(editor).toBeFocused();
-    expect(
-      await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1")),
-    ).toContain("새롭게 덧붙인 문장");
+    expect(await readWorkspaceRaw(page, "history")).toContain("새롭게 덧붙인 문장");
     dialog = await openOutput(page);
     await expect(dialog).toContainText("현재 글이 복사 당시와 같습니다.");
     await dialog.getByRole("button", { name: "복사 기록 지우기", exact: true }).click();
-    expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBeNull();
+    expect(await readWorkspaceRaw(page, "copies")).toBeNull();
     await expect(editor).toHaveText(originalText!);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -123,10 +119,8 @@ test("preserves the last success after failure and offers exact recovery for a b
   await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
   await applyMarkdown(page, "# 成功したコピー\n\n保存する文章");
   await page.locator('[data-copy-trigger="preview"]').click();
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-    .not.toBeNull();
-  const original = await page.evaluate((key) => localStorage.getItem(key), outputKey);
+  await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
+  const original = await readWorkspaceRaw(page, "copies");
   await applyMarkdown(page, "# 後から編集\n\nコピーに失敗する文章");
   await page.evaluate(() => {
     (window as CapturedClipboard).denyCopy = true;
@@ -134,7 +128,7 @@ test("preserves the last success after failure and offers exact recovery for a b
   await page.locator('[data-copy-trigger="preview"]').click();
   const recovery = page.getByRole("dialog", { name: "자동 복사가 막혔습니다", exact: true });
   await expect(recovery).toBeVisible();
-  expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBe(original);
+  expect(await readWorkspaceRaw(page, "copies")).toBe(original);
   await recovery.getByRole("button", { name: "복사 도움 닫기", exact: true }).click();
   const dialog = await openOutput(page);
   await dialog.getByRole("button", { name: "같은 결과 다시 복사", exact: true }).click();
@@ -147,13 +141,13 @@ test("preserves the last success after failure and offers exact recovery for a b
 
 test("keeps a successful copy usable when storage is full", async ({ page }) => {
   await captureClipboard(page);
-  await page.addInitScript((key) => {
-    const setItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name === key) throw new DOMException("full", "QuotaExceededError");
-      return setItem.call(this, name, value);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "copies") throw new DOMException("full", "QuotaExceededError");
+      return put.call(this, value, key);
     };
-  }, outputKey);
+  });
   await page.goto("./");
   await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
   await page.locator('[data-copy-trigger="preview"]').click();
@@ -163,7 +157,7 @@ test("keeps a successful copy usable when storage is full", async ({ page }) => 
   await expect(dialog).toContainText("이번 결과는 이 탭에서만 볼 수 있습니다.");
   await dialog.locator("summary").click();
   await expect(dialog.getByLabel("복사 당시 HTML 원문", { exact: true })).toHaveValue(copied);
-  expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBeNull();
+  expect(await readWorkspaceRaw(page, "copies")).toBeNull();
 });
 
 test("replays a source copy as the exact plain HTML instead of formatted content", async ({
@@ -180,10 +174,8 @@ test("replays a source copy as the exact plain HTML instead of formatted content
   await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
   await expect(page.getByLabel("복사용 HTML 원문", { exact: true })).not.toHaveValue("");
   await page.getByRole("button", { name: "원문 복사", exact: true }).click();
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-    .not.toBeNull();
-  const output = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), outputKey);
+  await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
+  const output = JSON.parse((await readWorkspaceRaw(page, "copies"))!);
   expect(output.channel).toBe("source");
   expect(output.plainText).toContain("공개 자료 (https://example.com/source)");
   await applyMarkdown(page, "# 이후 글\n\n별도 문장");
@@ -234,7 +226,7 @@ test("keeps the source, fallback file and restored draft together when editing d
   });
   const recovery = page.getByRole("dialog", { name: "자동 복사가 막혔습니다", exact: true });
   await expect(recovery.getByLabel("수동 복사용 HTML 원문")).toHaveValue(firstHtml);
-  expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBeNull();
+  expect(await readWorkspaceRaw(page, "copies")).toBeNull();
   const downloading = page.waitForEvent("download");
   await recovery.getByRole("button", { name: "HTML 파일 저장", exact: true }).click();
   expect(await readFile((await (await downloading).path())!, "utf8")).toContain(firstHtml);
@@ -250,10 +242,8 @@ test("keeps the source, fallback file and restored draft together when editing d
   });
   await recovery.getByRole("button", { name: "다시 복사", exact: true }).click();
   await expect(recovery).not.toBeVisible();
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-    .not.toBeNull();
-  const output = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), outputKey);
+  await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
+  const output = JSON.parse((await readWorkspaceRaw(page, "copies"))!);
   expect(output.html).toBe(firstHtml);
   expect(output.plainText).toContain("기록할 첫 문장");
   expect(JSON.stringify(output.draft.document)).toContain("기록할 첫 문장");
@@ -271,9 +261,7 @@ test("does not report a newer cross-tab record as recopied while an older write 
   await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
   await applyMarkdown(page, "# 먼저 복사\n\n기존 결과");
   await page.locator('[data-copy-trigger="preview"]').click();
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-    .not.toBeNull();
+  await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
   const other = await context.newPage();
   await captureClipboard(other);
   await other.goto("./");

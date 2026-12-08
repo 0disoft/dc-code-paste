@@ -69,11 +69,18 @@ export function createCopiedOutput(
   }
 }
 
-export function readCopiedOutput(storage: OutputStorage | undefined): CopiedOutput | undefined {
+export function parseCopiedOutput(raw: string | null | undefined): CopiedOutput | undefined {
   try {
-    const raw = storage?.getItem(copiedOutputStorageKey);
     if (!raw || raw.length > maxCopiedOutputChars) return;
     return normalizeCopiedOutput(JSON.parse(raw));
+  } catch {
+    return;
+  }
+}
+
+export function readCopiedOutput(storage: OutputStorage | undefined): CopiedOutput | undefined {
+  try {
+    return parseCopiedOutput(storage?.getItem(copiedOutputStorageKey));
   } catch {
     return;
   }

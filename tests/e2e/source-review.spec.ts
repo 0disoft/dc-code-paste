@@ -1,3 +1,4 @@
+import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openSettings(page: Page, tab: "선택한 블록" | "전체 글") {
@@ -113,12 +114,8 @@ test("loads a legacy draft as untracked until the author updates its source base
   await page.goto("./");
   const editor = page.locator(".article-editor");
   await expect(editor).toContainText("DC-CODE-PASTE");
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1")))
-    .not.toBeNull();
-  const draft = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!),
-  );
+  await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+  const draft = (await readActiveDraft(page))!;
   draft.document = {
     type: "doc",
     content: [

@@ -1,0 +1,251 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  readActiveDraft,
+  readDraftHistory,
+  readDraftCopy,
+  readWorkspaceRecord,
+} from "../fixtures/draft-browser";
+import type { DraftSnapshot, DraftPreferences } from "#lib/editor/draft-storage.ts";
+
+const legacyKey = "dc-code-paste:draft:v1";
+const legacyHistoryKey = "dc-code-paste:draft-history:v1";
+const legacyCopyKey = "dc-code-paste:last-copied-output:v1";
+const fallbackTheme: DraftPreferences = {
+  language: "cpp",
+  theme: "github-light",
+  bodyFontFamily: "sans-serif",
+  bodyFontSize: "18px",
+  selectionFontFamily: "sans-serif",
+  selectionFontSize: "18px",
+  codeFontSize: "15px",
+  showLineNumbers: false,
+  documentTheme: "cleanEditorial",
+  structure: "dcTable",
+};
+
+function snapshot(title: string): DraftSnapshot {
+  return {
+    version: 2,
+    updatedAt: "2025-04-10T09:00:00Z",
+    preferences: fallbackTheme,
+    document: {
+      type: "doc",
+      content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: title }] }],
+    },
+  };
+}
+
+async function ready(page: Page) {
+  await expect(page.locator(".article-editor")).toBeVisible();
+  await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+}
+
+async function openTool(page: Page, label: string) {
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: label, exact: true }).click();
+}
+
+async function replaceWithMarkdown(page: Page, value: string) {
+  await openTool(page, "Markdown");
+  await page.getByLabel("Markdown 원문").fill(value);
+  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await expect(page.locator(".article-editor")).toContainText(value.slice(2));
+}
+
+async function seedLegacy(page: Page, abort = false) {
+  const legacy = snapshot("기존 글");
+  await page.addInitScript(
+    ({ legacy, history, copy, abort }) => {
+      if (!localStorage.getItem("dc-code-paste:draft:v1")) {
+        localStorage.setItem("dc-code-paste:draft:v1", JSON.stringify(legacy));
+        localStorage.setItem("dc-code-paste:draft-history:v1", JSON.stringify([history]));
+        localStorage.setItem("dc-code-paste:last-copied-output:v1", JSON.stringify(copy));
+      }
+      if (abort && !sessionStorage.getItem("allow-migration")) {
+        const add = IDBObjectStore.prototype.add;
+        IDBObjectStore.prototype.add = function (value, key) {
+          if (this.name === "meta" && key === "legacyImported") this.transaction.abort();
+          return add.call(this, value, key);
+        };
+      }
+    },
+    {
+      legacy,
+      abort,
+      history: {
+        ...snapshot("이전 기록"),
+        id: "legacy-checkpoint",
+        createdAt: legacy.updatedAt,
+        name: "구버전 복구점",
+      },
+      copy: {
+        version: 1,
+        copiedAt: legacy.updatedAt,
+        draft: legacy,
+        html: "<p>이전 복사 HTML</p>",
+        plainText: "이전 복사",
+        channel: "source",
+      },
+    },
+  );
+  return legacy;
+}
+
+test("imports legacy records once and preserves them when the migration aborts", async ({
+  page,
+}) => {
+  const legacy = await seedLegacy(page, true);
+  await page.goto("./");
+  await ready(page);
+  await expect(page.locator(".article-editor")).toContainText("기존 글");
+  expect(await readWorkspaceRecord(page, "drafts")).toEqual([]);
+  expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key)!, legacyKey))).toEqual(
+    legacy,
+  );
+
+  await page.evaluate(() => sessionStorage.setItem("allow-migration", "true"));
+  await page.reload();
+  await ready(page);
+  await expect.poll(() => readWorkspaceRecord(page, "meta", "legacyImported")).toBe(true);
+  await expect.poll(() => readActiveDraft(page)).toMatchObject({ document: legacy.document });
+  expect((await readDraftHistory(page)).map((record) => record.id)).toEqual(["legacy-checkpoint"]);
+  expect(await readDraftCopy(page)).toMatchObject({ html: "<p>이전 복사 HTML</p>" });
+  await replaceWithMarkdown(page, "# 마이그레이션 이후");
+  await expect
+    .poll(async () => JSON.stringify(await readActiveDraft(page)))
+    .toContain("마이그레이션 이후");
+  await page.reload();
+  await ready(page);
+  await expect(page.locator(".article-editor")).toContainText("마이그레이션 이후");
+  expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key)!, legacyKey))).toEqual(
+    legacy,
+  );
+  expect(
+    await page.evaluate(
+      (keys) => keys.every((key) => Boolean(localStorage.getItem(key))),
+      [legacyHistoryKey, legacyCopyKey],
+    ),
+  ).toBe(true);
+});
+
+test("keeps history, copies and undo scoped to a draft through switching, archiving and reload", async ({
+  page,
+}) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await openTool(page, "저장함");
+  await page.getByRole("button", { name: "새 초안", exact: true }).click();
+  await expect(page.locator(".article-editor")).toHaveText("");
+  await expect(page.getByRole("button", { name: "실행 취소", exact: true })).toBeDisabled();
+  expect(await readDraftHistory(page)).toEqual([]);
+  expect(await readDraftCopy(page)).toBeUndefined();
+  await replaceWithMarkdown(page, "# 두 번째 글");
+  await openTool(page, "저장함");
+  await page.getByRole("button", { name: "초안 스냅샷 저장", exact: true }).click();
+  await expect
+    .poll(async () => JSON.stringify(await readDraftHistory(page)))
+    .toContain("두 번째 글");
+  const list = page.getByRole("region", { name: "내 글", exact: true });
+  await list
+    .getByRole("button", { name: /^기존 글/ })
+    .first()
+    .click();
+  await expect(page.locator(".article-editor")).toContainText("기존 글");
+  await expect(page.getByRole("button", { name: "실행 취소", exact: true })).toBeDisabled();
+  expect((await readDraftHistory(page))[0]?.id).toBe("legacy-checkpoint");
+  expect(await readDraftCopy(page)).toMatchObject({ html: "<p>이전 복사 HTML</p>" });
+  await openTool(page, "저장함");
+  await list.getByRole("button", { name: "기존 글 보관", exact: true }).click();
+  await expect(page.locator(".article-editor")).toContainText("두 번째 글");
+  await openTool(page, "저장함");
+  await list.getByText("보관한 글 1개", { exact: true }).click();
+  await list.getByRole("button", { name: "기존 글 보관 해제", exact: true }).click();
+  await expect(list.getByRole("button", { name: "기존 글 보관", exact: true })).toBeVisible();
+  await page.reload();
+  await ready(page);
+  await expect(page.locator(".article-editor")).toContainText("두 번째 글");
+  await openTool(page, "저장함");
+  await list
+    .getByRole("button", { name: /^기존 글/ })
+    .first()
+    .click();
+  await expect(page.locator(".article-editor")).toContainText("기존 글");
+});
+
+test("keeps the current draft open if the save transaction hits quota", async ({ page }) => {
+  await seedLegacy(page);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "content") throw new DOMException("Test quota", "QuotaExceededError");
+      return put.call(this, value, key);
+    };
+  });
+  await page.goto("./");
+  await ready(page);
+  await replaceWithMarkdown(page, "# 저장 못한 글");
+  await openTool(page, "저장함");
+  await page.getByRole("button", { name: "새 초안", exact: true }).click();
+  await expect(
+    page.getByText("현재 글을 저장하지 못했습니다. 글을 저장한 뒤 다시 시도해 주세요.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.locator(".article-editor")).toContainText("저장 못한 글");
+  await expect.poll(async () => JSON.stringify(await readActiveDraft(page))).toContain("기존 글");
+  expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(1);
+});
+
+test("uses a revision check to keep both tabs' drafts when they save at once", async ({
+  page,
+  context,
+}) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  const other = await context.newPage();
+  await other.goto("./");
+  await ready(other);
+  await Promise.all([openTool(page, "Markdown"), openTool(other, "Markdown")]);
+  await Promise.all([
+    page.getByLabel("Markdown 원문").fill("동시 저장 A"),
+    other.getByLabel("Markdown 원문").fill("동시 저장 B"),
+  ]);
+  await Promise.all(
+    [page, other].map((tab) =>
+      tab.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide"))),
+    ),
+  );
+  await expect
+    .poll(async () => (await readActiveDraft(page))?.markdownDraft)
+    .toMatch(/^동시 저장 [AB]$/);
+  const winner = (await readActiveDraft(page))?.markdownDraft;
+  const loser = winner === "동시 저장 A" ? "동시 저장 B" : "동시 저장 A";
+  await expect
+    .poll(async () => (await readDraftHistory(page)).map((record) => record.markdownDraft))
+    .toContain(loser);
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(winner);
+
+  const losingTab = winner === "동시 저장 A" ? other : page;
+  await losingTab.getByRole("button", { name: "내 글을 새 초안으로 저장", exact: true }).click();
+  await expect.poll(async () => (await readActiveDraft(losingTab))?.markdownDraft).toBe(loser);
+  expect(await readWorkspaceRecord(losingTab, "content", "initial")).toMatchObject({
+    markdownDraft: winner,
+  });
+});
+
+test("recovers edits when the active tab reloads before the autosave timer", async ({ page }) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await openTool(page, "Markdown");
+  await page.getByLabel("Markdown 원문").fill("# 새로고침 직전 원고");
+  await page.reload();
+  await ready(page);
+  await openTool(page, "Markdown");
+  await expect(page.getByLabel("Markdown 원문")).toHaveValue("# 새로고침 직전 원고");
+});

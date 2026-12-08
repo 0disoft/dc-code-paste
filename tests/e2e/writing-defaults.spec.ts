@@ -1,7 +1,7 @@
+import { readWorkspaceRaw } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 const defaultsKey = "dc-code-paste:writing-defaults:v1";
-const draftKey = "dc-code-paste:draft:v1";
 
 async function openSettings(page: Page) {
   const tab = page.getByRole("tab", { name: "전체 글", exact: true });
@@ -25,10 +25,8 @@ for (const mobile of [false, true]) {
     await page.goto("./");
     const editor = page.locator(".article-editor");
     await expect(editor).toContainText("DC-CODE-PASTE");
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), draftKey))
-      .not.toBeNull();
-    const original = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), draftKey);
+    await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+    const original = JSON.parse((await readWorkspaceRaw(page, "content"))!);
 
     await openSettings(page);
     await page.getByLabel("읽기 배치", { exact: true }).selectOption("airy");

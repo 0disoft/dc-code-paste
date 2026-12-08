@@ -1,6 +1,6 @@
+import { readWorkspaceRaw, readDraftCopy } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
-const outputKey = "dc-code-paste:last-copied-output:v1";
 type CapturedWindow = typeof window & {
   copiedFragments: string[];
   copiedPlain: string[];
@@ -36,13 +36,8 @@ async function setup(page: Page, showLineNumbers = false) {
     await page.getByRole("checkbox", { name: "줄번호", exact: true }).check();
   }
   await page.locator('[data-copy-trigger="preview"]').click();
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
-    .not.toBeNull();
-  return page.evaluate(
-    (key) => JSON.parse(localStorage.getItem(key)!) as { html: string; plainText: string },
-    outputKey,
-  );
+  await expect.poll(() => readWorkspaceRaw(page, "copies")).not.toBeNull();
+  return (await readDraftCopy(page))!;
 }
 
 async function markdown(page: Page, text: string) {
@@ -50,6 +45,7 @@ async function markdown(page: Page, text: string) {
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문", { exact: true }).fill(text);
   await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await expect(page.getByLabel("Markdown 원문", { exact: true })).toHaveCount(0);
 }
 
 async function open(page: Page) {
@@ -90,7 +86,7 @@ for (const mobile of [false, true]) {
   }, testInfo) => {
     await page.setViewportSize(mobile ? { width: 320, height: 844 } : { width: 1440, height: 900 });
     const output = await setup(page);
-    const originalRecord = await page.evaluate((key) => localStorage.getItem(key), outputKey);
+    const originalRecord = await readWorkspaceRaw(page, "copies");
     await markdown(page, "# 편집 중인 글\n\n나중에 쓴 문장");
     const current = await page.locator(".article-editor").textContent();
     const returned = await page.evaluate((html) => {
@@ -144,7 +140,7 @@ for (const mobile of [false, true]) {
     expect(fragment).not.toContain("남길 문장");
     expect(fragment).not.toContain("보내는 글");
     expect(await page.locator(".article-editor").textContent()).toBe(current);
-    expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBe(originalRecord);
+    expect(await readWorkspaceRaw(page, "copies")).toBe(originalRecord);
     await result.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: testInfo.outputPath(`roundtrip-${mobile ? "mobile" : "desktop"}.png`),
@@ -236,9 +232,7 @@ test("keeps rich checks unknown for plain input and exposes manual recovery on d
     .click();
   await expect(dialog.getByLabel("구간 복구 HTML 원문", { exact: true })).toBeFocused();
   expect(await page.locator(".article-editor").textContent()).toBe(current);
-  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).html, outputKey)).toBe(
-    output.html,
-  );
+  expect((await readDraftCopy(page))?.html).toBe(output.html);
 });
 
 test("keeps pasted markup inert, resets stale results on typing, and rejects oversized input", async ({

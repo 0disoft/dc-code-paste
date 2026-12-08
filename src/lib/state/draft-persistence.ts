@@ -1,50 +1,43 @@
-import type { JSONContent } from "@tiptap/core";
 import {
   createDraftSnapshot,
-  draftStorageKey,
-  parseDraftSnapshot,
-  storeDraftSnapshot,
-  type DraftPreferences,
+  createSnapshotId,
   type DraftSnapshot,
 } from "#lib/editor/draft-storage.ts";
+import type { DraftRecord, DraftRepository } from "#lib/editor/draft-repository.ts";
+import type { PendingDraftExit } from "#lib/editor/draft-exit.ts";
 
 export type DraftSaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
-
-type DraftData = { document: JSONContent; preferences: DraftPreferences; markdownDraft?: string };
-type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type DraftData = Pick<DraftSnapshot, "document" | "preferences" | "markdownDraft">;
 
 type DraftPersistenceOptions = {
   debounceMs: number;
-  getStorage: () => DraftStorage | undefined;
+  getRepository: () => Pick<DraftRepository, "read" | "save"> | undefined;
   getCurrent: () => DraftData;
   canPersist: () => boolean;
   setState: (state: DraftSaveState) => void;
   setSavedAt: (updatedAt: string) => void;
+  onChanged: (draftId: string, saved: boolean) => void;
   onSaved: () => void;
 };
 
-function fingerprint({ document, preferences, markdownDraft = "" }: DraftData) {
+export function draftFingerprint({ document, preferences, markdownDraft = "" }: DraftData) {
   return JSON.stringify({ document, preferences, markdownDraft });
 }
 
-export function createDraftPersistenceController({
-  debounceMs,
-  getStorage,
-  getCurrent,
-  canPersist,
-  setState,
-  setSavedAt,
-  onSaved,
-}: DraftPersistenceOptions) {
+export function createDraftPersistenceController(options: DraftPersistenceOptions) {
+  let current: DraftRecord | undefined;
+  let savedFingerprint = "";
   let state: DraftSaveState = "idle";
-  let lastObservedRaw: string | null = null;
-  let lastSavedFingerprint = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending = Promise.resolve(true);
+  let generation = 0;
+  let session = 0;
+  let recoveryId: string | undefined;
   let disposed = false;
 
-  function publishState(nextState: DraftSaveState) {
-    state = nextState;
-    if (!disposed) setState(nextState);
+  function publish(next: DraftSaveState) {
+    state = next;
+    if (!disposed) options.setState(next);
   }
 
   function clearScheduled() {
@@ -52,101 +45,130 @@ export function createDraftPersistenceController({
     timer = undefined;
   }
 
-  function seedObserved(raw: string | null) {
-    lastObservedRaw = raw;
-  }
-
-  function acceptRemote(raw: string | null, snapshot: DraftSnapshot) {
+  function accept(record: DraftRecord) {
     clearScheduled();
-    lastObservedRaw = raw;
-    lastSavedFingerprint = fingerprint(snapshot);
-    if (!disposed) setSavedAt(snapshot.updatedAt);
-    publishState("saved");
+    session += 1;
+    recoveryId = undefined;
+    current = record;
+    savedFingerprint = draftFingerprint(record.snapshot);
+    options.setSavedAt(record.entry.updatedAt);
+    publish("saved");
   }
 
-  function observeExternal(raw: string | null) {
-    if (disposed || raw === lastObservedRaw) return;
-    const remote = raw ? parseDraftSnapshot(raw) : undefined;
-    const currentFingerprint = fingerprint(getCurrent());
-    if (remote && fingerprint(remote) === currentFingerprint) {
-      acceptRemote(raw, remote);
-      return;
-    }
+  function enqueue(read: () => DraftData, overwrite?: DraftRecord, remote?: DraftRecord) {
+    const forSession = session;
+    const forGeneration = generation;
+    const run = pending.then(async () => {
+      const repository = options.getRepository();
+      if (disposed || forSession !== session || !options.canPersist()) return false;
+      if (!repository || !current) {
+        publish("error");
+        return false;
+      }
+      const draftId = current.entry.id;
+      const data = read();
+      const fingerprint = draftFingerprint(data);
+      const remoteChanged = remote && remote.entry.revision > current.entry.revision;
+      if (!overwrite && remote && !remoteChanged) return state !== "conflict";
+      if (
+        remoteChanged &&
+        !remote.entry.archived &&
+        draftFingerprint(remote.snapshot) === fingerprint
+      ) {
+        current = remote;
+        recoveryId = undefined;
+        savedFingerprint = fingerprint;
+        options.setSavedAt(remote.entry.updatedAt);
+        publish(forGeneration === generation ? "saved" : "dirty");
+        return true;
+      }
+      if (
+        !overwrite &&
+        !remoteChanged &&
+        state !== "conflict" &&
+        fingerprint === savedFingerprint
+      ) {
+        if (forGeneration === generation) publish("saved");
+        return true;
+      }
+      const snapshot = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
+      const isConflict = state === "conflict" || remoteChanged;
+      if (!isConflict) publish("saving");
+
+      try {
+        recoveryId ??= `conflict-${createSnapshotId()}`;
+        const result = await repository.save(
+          draftId,
+          overwrite?.entry.revision ?? current.entry.revision,
+          snapshot,
+          recoveryId,
+          Boolean(overwrite),
+        );
+        if (!disposed) options.onChanged(draftId, result.saved);
+        if (forSession !== session || disposed) return false;
+        if (!result.saved) {
+          publish("conflict");
+          return false;
+        }
+        current = { entry: result.entry, snapshot };
+        recoveryId = undefined;
+        savedFingerprint = fingerprint;
+        options.setSavedAt(result.entry.updatedAt);
+        publish(forGeneration === generation ? "saved" : "dirty");
+        options.onSaved();
+        return true;
+      } catch {
+        if (forSession === session) publish(isConflict ? "conflict" : "error");
+        return false;
+      }
+    });
+    pending = run;
+    return run;
+  }
+
+  function schedule(read: () => DraftData) {
     clearScheduled();
-    publishState("conflict");
-  }
-
-  function persist(data: DraftData, observedFingerprint?: string) {
-    if (disposed) return false;
-    const storage = getStorage();
-    if (!storage) {
-      publishState("error");
-      return false;
-    }
-
-    let currentRaw: string | null;
-    try {
-      currentRaw = storage.getItem(draftStorageKey);
-    } catch {
-      publishState("error");
-      return false;
-    }
-    if (currentRaw !== lastObservedRaw) {
-      observeExternal(currentRaw);
-      return state !== "conflict";
-    }
-
-    const snapshot = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
-    publishState("saving");
-    const written = storeDraftSnapshot(storage, snapshot);
-    if (written === undefined) {
-      publishState("error");
-      return false;
-    }
-
-    lastObservedRaw = written;
-    lastSavedFingerprint = observedFingerprint ?? fingerprint(snapshot);
-    setSavedAt(snapshot.updatedAt);
-    publishState("saved");
-    onSaved();
-    return true;
-  }
-
-  function schedule(readDraft: () => DraftData) {
-    clearScheduled();
-    if (disposed || state === "conflict") return;
-    publishState("dirty");
+    if (disposed) return;
+    generation += 1;
+    if (state !== "conflict") publish("dirty");
     timer = setTimeout(() => {
       timer = undefined;
-      persistIfChanged(readDraft());
-    }, debounceMs);
-  }
-
-  function persistIfChanged(data: DraftData) {
-    const nextFingerprint = fingerprint(data);
-    if (nextFingerprint === lastSavedFingerprint) publishState("saved");
-    else persist(data, nextFingerprint);
-  }
-
-  function persistCurrent() {
-    return persist(getCurrent());
+      void enqueue(read);
+    }, options.debounceMs);
   }
 
   function flush() {
     clearScheduled();
-    if (disposed || !canPersist()) return;
-    if (state === "dirty") persistIfChanged(getCurrent());
-    else if (state === "error") persistCurrent();
+    if (disposed || !options.canPersist()) return Promise.resolve(false);
+    if (state === "saved") return pending;
+    return enqueue(options.getCurrent);
   }
 
-  function retry() {
-    if (!disposed && canPersist()) persistCurrent();
+  async function observeExternal(draftId: string) {
+    if (disposed || current?.entry.id !== draftId) return;
+    try {
+      const remote = await options.getRepository()?.read(draftId);
+      if (
+        !remote ||
+        current?.entry.id !== draftId ||
+        remote.entry.revision <= current.entry.revision
+      )
+        return;
+      await enqueue(options.getCurrent, undefined, remote);
+    } catch {
+      // A subsequent save will check the stored revision again inside the transaction.
+    }
   }
 
-  function overwriteBaseline(raw: string | null) {
-    if (disposed) return;
-    lastObservedRaw = raw;
-    publishState("dirty");
+  async function overwrite() {
+    const draftId = current?.entry.id;
+    if (!draftId || disposed || state !== "conflict") return false;
+    const remote = await options
+      .getRepository()
+      ?.read(draftId)
+      .catch(() => undefined);
+    if (!remote || remote.entry.archived || current?.entry.id !== draftId) return false;
+    return enqueue(options.getCurrent, remote);
   }
 
   function dispose() {
@@ -154,16 +176,30 @@ export function createDraftPersistenceController({
     clearScheduled();
   }
 
+  function captureExit(): PendingDraftExit | undefined {
+    if (!current || state === "saved" || disposed || !options.canPersist()) return;
+    const data = options.getCurrent();
+    if (state !== "conflict" && draftFingerprint(data) === savedFingerprint) return;
+    recoveryId ??= `conflict-${createSnapshotId()}`;
+    return {
+      id: current.entry.id,
+      revision: current.entry.revision,
+      recoveryId,
+      snapshot: createDraftSnapshot(data.document, data.preferences, data.markdownDraft),
+    };
+  }
+
   return {
-    seedObserved,
-    acceptRemote,
-    observeExternal,
-    persistCurrent,
+    accept,
     schedule,
     clearScheduled,
     flush,
-    retry,
-    overwriteBaseline,
+    observeExternal,
+    overwrite,
+    captureExit,
     dispose,
+    get revision() {
+      return current?.entry.revision;
+    },
   };
 }

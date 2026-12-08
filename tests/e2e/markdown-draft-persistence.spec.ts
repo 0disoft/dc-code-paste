@@ -1,7 +1,7 @@
+import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-const draftKey = "dc-code-paste:draft:v1";
 type CopiedWindow = typeof window & { copiedMarkdownDraftPayload?: Record<string, string> };
 
 async function ready(page: Page) {
@@ -16,10 +16,7 @@ async function openTool(page: Page, name: string) {
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 async function storedMarkdown(page: Page) {
-  return page.evaluate(
-    (key) => JSON.parse(localStorage.getItem(key) ?? "{}").markdownDraft ?? "",
-    draftKey,
-  );
+  return (await readActiveDraft(page))?.markdownDraft ?? "";
 }
 
 for (const mobile of [false, true]) {
@@ -100,7 +97,7 @@ test("persists AI output before applying it without saving credentials or reques
   await page.getByRole("button", { name: "AI 글 생성하기", exact: true }).click();
   await expect(page.getByLabel("Markdown 원문")).toHaveValue(generatedMarkdown);
   await expect.poll(() => storedMarkdown(page)).toBe(generatedMarkdown);
-  const raw = await page.evaluate((key) => localStorage.getItem(key)!, draftKey);
+  const raw = await readWorkspaceRaw(page, "content");
   expect(raw).not.toContain("sk-or-v1-private-persistence-test");
   expect(raw).not.toContain("PRIVATE_REQUEST_NOT_SAVED");
   expect(raw).not.toContain("private/test-model");
@@ -136,9 +133,7 @@ test("detects working-text-only tab conflicts and preserves the local buffer in 
   await page.getByRole("button", { name: "다른 탭 초안 불러오기", exact: true }).click();
   await openTool(page, "Markdown");
   await expect(page.getByLabel("Markdown 원문")).toHaveValue("# REMOTE_WORKING_BUFFER");
-  expect(
-    await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1")),
-  ).toContain("LOCAL_WORKING_BUFFER");
+  expect(await readWorkspaceRaw(page, "history")).toContain("LOCAL_WORKING_BUFFER");
   await other.close();
 });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
     import DraftFileSection from "./DraftFileSection.svelte";
+    import DraftCollection from "./DraftCollection.svelte";
     import History from "@lucide/svelte/icons/rotate-ccw-clock";
     import Pencil from "@lucide/svelte/icons/pencil";
     import Save from "@lucide/svelte/icons/save";
@@ -120,6 +121,7 @@
     >
         <X size={16} />
     </button>
+    <DraftCollection />
     <DraftFileSection />
     {#if loadError}<p class="ui-hint is-error" role="alert">{loadError}</p>{/if}
     <section class="preset-panel" aria-label="프리셋">
@@ -239,7 +241,7 @@
                 <span class="draft-history-empty">초안 없음</span>
             {:else}
                 {#each draftHistory as snapshot (snapshot.id)}
-                    <div class="draft-history-item" data-retention={isManualDraftSnapshot(snapshot) ? "manual" : "automatic"}>
+                    <div class="draft-history-item" data-retention={snapshot.recovery ? "recovery" : isManualDraftSnapshot(snapshot) ? "manual" : "automatic"}>
                         {#if isRenaming("draft", snapshot.id)}
                             <input
                                 class="preset-rename-input"

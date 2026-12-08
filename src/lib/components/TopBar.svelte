@@ -346,6 +346,7 @@
         {:else}
             <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.loadOtherTabDraft}>다른 탭 초안 불러오기</button>
             <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.overwriteOtherTabDraft}>이 탭 내용으로 저장</button>
+            <button class="ui-btn ui-btn--outline" type="button" disabled={workspace.draftSwitching} onclick={workspace.saveConflictAsDraft}>내 글을 새 초안으로 저장</button>
         {/if}
     </div>
 {/if}

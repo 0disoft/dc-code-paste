@@ -1,7 +1,7 @@
+import { readWorkspaceRaw, readWorkspaceRecord, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 const draftKey = "dc-code-paste:draft:v1";
-const historyKey = "dc-code-paste:draft-history:v1";
 
 test("opens the editor when browser storage access is blocked", async ({ page }) => {
   await page.addInitScript(() => {
@@ -28,28 +28,28 @@ test("preserves an invalid saved draft before starting a new one", async ({ page
   await expect(page.getByRole("alert")).toContainText(
     "원본을 브라우저 저장소에 별도로 보관했습니다",
   );
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft-invalid-backup:v1")))
-    .toBe(raw);
+  await expect.poll(() => readWorkspaceRecord(page, "meta", "invalidLegacy")).toBe(raw);
   await page.getByRole("button", { name: "새 초안 저장 시작" }).click();
   await expect(page.getByRole("alert")).not.toBeVisible();
 });
 
 test("reports a failed autosave while keeping the editor usable", async ({ page }) => {
   await page.addInitScript(() => {
-    Storage.prototype.setItem = function () {
-      throw new DOMException("Storage full", "QuotaExceededError");
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "content") throw new DOMException("Storage full", "QuotaExceededError");
+      return put.call(this, value, key);
     };
   });
   await page.goto("./");
   await waitForEditor(page);
 
-  await expect(
-    page.getByRole("alert").getByText("저장 실패 · 이 탭의 내용을 복사해 보관하세요"),
-  ).toBeVisible();
   await page.locator(".article-editor").click();
   await page.keyboard.insertText("UNSAVED_TEXT");
   await expect(page.locator(".article-editor")).toContainText("UNSAVED_TEXT");
+  await expect(
+    page.getByRole("alert").getByText("저장 실패 · 이 탭의 내용을 복사해 보관하세요"),
+  ).toBeVisible();
   await page.getByRole("button", { name: "다시 저장" }).click();
   await expect(
     page.getByRole("alert").getByText("저장 실패 · 이 탭의 내용을 복사해 보관하세요"),
@@ -85,18 +85,12 @@ async function waitForEditor(page: Page) {
 }
 
 async function storedDraftText(page: Page): Promise<string> {
-  return page.evaluate((key) => {
-    const raw = localStorage.getItem(key);
-    if (!raw) return "";
-    const snapshot = JSON.parse(raw) as {
-      document?: { content?: { content?: { text?: string }[] }[] };
-    };
-    return (
-      snapshot.document?.content
-        ?.flatMap((node) => node.content?.map((child) => child.text ?? "") ?? [])
-        .join("") ?? ""
-    );
-  }, draftKey);
+  const snapshot = await readActiveDraft(page);
+  return (
+    snapshot?.document.content
+      ?.flatMap((node) => node.content?.map((child) => child.text ?? "") ?? [])
+      .join("") ?? ""
+  );
 }
 
 async function openTool(page: Page, name: string) {
@@ -108,6 +102,7 @@ async function openMarkdown(page: Page, markdown: string) {
   await openTool(page, "Markdown");
   await page.getByLabel("Markdown 원문").fill(markdown);
   await page.getByRole("button", { name: "Markdown 적용하기" }).click();
+  await expect(page.getByLabel("Markdown 원문")).toHaveCount(0);
 }
 
 test("flushes the latest edit when the page is leaving", async ({ page }) => {
@@ -122,9 +117,7 @@ test("flushes the latest edit when the page is leaving", async ({ page }) => {
   await page.keyboard.insertText(sentinel);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
 
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), draftKey))
-    .toContain(sentinel);
+  await expect.poll(() => readWorkspaceRaw(page, "content")).toContain(sentinel);
 });
 
 test("checkpoints the current draft before applying a preset", async ({ page }) => {
@@ -147,9 +140,7 @@ test("checkpoints the current draft before applying a preset", async ({ page }) 
     .filter({ hasText: "BASE_PRESET" })
     .click();
 
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), historyKey))
-    .toContain(sentinel);
+  await expect.poll(() => readWorkspaceRaw(page, "history")).toContain(sentinel);
 });
 
 test("renames a saved preset without applying it on double click", async ({ page }) => {
@@ -162,7 +153,7 @@ test("renames a saved preset without applying it on double click", async ({ page
   await page.getByRole("button", { name: "프리셋 저장" }).click();
   await page.getByRole("button", { name: "닫기" }).click();
   await openMarkdown(page, "# CURRENT_DRAFT");
-  const historyBefore = await page.evaluate((key) => localStorage.getItem(key), historyKey);
+  const historyBefore = await readWorkspaceRaw(page, "history");
 
   await openTool(page, "저장함");
   await page.getByRole("button", { name: "SAVED_PRESET 이름 변경" }).dblclick();
@@ -170,7 +161,7 @@ test("renames a saved preset without applying it on double click", async ({ page
   await page.getByLabel("프리셋 제목 변경").press("Enter");
 
   await expect(page.locator(".article-editor")).toContainText("CURRENT_DRAFT");
-  expect(await page.evaluate((key) => localStorage.getItem(key), historyKey)).toBe(historyBefore);
+  expect(await readWorkspaceRaw(page, "history")).toBe(historyBefore);
   await expect(page.getByRole("button", { name: "RENAMED_PRESET 이름 변경" })).toBeVisible();
 });
 

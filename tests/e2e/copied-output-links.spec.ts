@@ -1,3 +1,4 @@
+import { readDraftCopy } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 type CopyWindow = typeof window & { publicCopy?: Record<string, string> };
@@ -77,9 +78,7 @@ for (const mobile of [false, true]) {
     expect(payload["text/plain"]).toContain("공식 참고 자료 (https://example.com/reference)");
     expect(payload["text/plain"]).toContain("가입하기 (https://example.com/join)");
     expect(payload["text/plain"]).toContain(code);
-    const output = await page.evaluate(() =>
-      JSON.parse(localStorage.getItem("dc-code-paste:last-copied-output:v1")!),
-    );
+    const output = (await readDraftCopy(page))!;
     expect(output.plainText).toBe(payload["text/plain"]);
     await expect(page.locator(".topbar-status")).toContainText("저장됨");
     await page.reload();

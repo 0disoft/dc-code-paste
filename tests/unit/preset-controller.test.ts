@@ -92,7 +92,7 @@ describe("preset controller", () => {
     controller.dispose();
   });
 
-  it("saves and applies a preset after checking the current draft", () => {
+  it("saves and applies a preset after checking the current draft", async () => {
     const storage = new MemoryStorage();
     const states: string[] = [];
     let name = "예시";
@@ -116,7 +116,7 @@ describe("preset controller", () => {
     expect(presets).toHaveLength(1);
     expect(name).toBe("");
     expect(states.at(-1)).toBe("saved");
-    expect(controller.apply(presets[0]!)).toBe(true);
+    expect(await controller.apply(presets[0]!)).toBe(true);
     expect(checkpoint).toHaveBeenCalledOnce();
     expect(applied?.name).toBe("예시");
     expect(states.at(-1)).toBe("idle");

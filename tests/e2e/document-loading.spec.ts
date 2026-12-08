@@ -1,3 +1,4 @@
+import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -58,9 +59,7 @@ test("keeps the first template recoverable when switching templates without edit
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "칼럼 템플릿", exact: true }).click();
   await expect(editor).not.toContainText("뉴스 제목을 입력하세요");
-  expect(
-    await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1")),
-  ).toContain("뉴스 제목을 입력하세요");
+  expect(await readWorkspaceRaw(page, "history")).toContain("뉴스 제목을 입력하세요");
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "저장함", exact: true }).click();
   await page.locator(".draft-history-item").first().getByRole("button").first().click();
@@ -73,12 +72,8 @@ test("checkpoints an imported file with its preferences before starting another 
   await page.goto("./");
   const editor = page.locator(".article-editor");
   await expect(editor).toContainText("DC-CODE-PASTE");
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1")))
-    .not.toBeNull();
-  const imported = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!),
-  );
+  await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+  const imported = (await readActiveDraft(page))!;
   imported.document = {
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text: "FILE_DRAFT_RECOVERY" }] }],

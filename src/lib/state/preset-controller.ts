@@ -18,7 +18,7 @@ type PresetOptions = {
   getCurrent: () => { document: JSONContent; preferences: DraftPreferences };
   cloneDocument: (document: JSONContent) => JSONContent;
   clonePreferences: (preferences: DraftPreferences) => DraftPreferences;
-  checkpointBeforeReplacement: () => boolean;
+  checkpointBeforeReplacement: () => boolean | Promise<boolean>;
   applySnapshot: (preset: PresetSnapshot) => void;
   setPresets: (presets: PresetSnapshot[]) => void;
   setState: (state: PresetState) => void;
@@ -77,9 +77,9 @@ export function createPresetController(options: PresetOptions) {
     return true;
   }
 
-  function apply(preset: PresetSnapshot) {
+  async function apply(preset: PresetSnapshot) {
     if (disposed) return false;
-    if (!options.checkpointBeforeReplacement()) {
+    if (!(await options.checkpointBeforeReplacement()) || disposed) {
       setState("error");
       return false;
     }

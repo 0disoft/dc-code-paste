@@ -11,6 +11,7 @@ export type WorkspaceCopyState = "idle" | "copied" | "error" | "render-error";
 
 export type PublicationSnapshot = {
   document: DocumentSnapshot;
+  draftId?: string;
   options: DcExportOptions;
   preferences: DraftPreferences;
 };

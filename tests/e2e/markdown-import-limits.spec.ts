@@ -1,7 +1,7 @@
+import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-const draftKey = "dc-code-paste:draft:v1";
 async function openTool(page: Page, name: string) {
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
@@ -17,7 +17,7 @@ for (const mobile of [false, true]) {
     await expect(editor).toBeVisible();
     await expect(page.locator(".topbar-status")).toContainText("저장됨");
     const originalText = await editor.textContent();
-    const original = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), draftKey);
+    const original = JSON.parse((await readWorkspaceRaw(page, "content"))!);
     const markdown = Array.from({ length: 10_001 }, (_, index) => `문단 ${index}`).join("\n\n");
     await openTool(page, "Markdown");
     // Send this large fixture in one input event instead of native text insertion of 20,001 lines.
@@ -25,27 +25,16 @@ for (const mobile of [false, true]) {
       (element as HTMLTextAreaElement).value = value;
       element.dispatchEvent(new Event("input", { bubbles: true }));
     }, markdown);
-    await expect
-      .poll(() =>
-        page.evaluate(
-          (key) => JSON.parse(localStorage.getItem(key) ?? "{}").markdownDraft,
-          draftKey,
-        ),
-      )
-      .toBe(markdown);
-    const history = await page.evaluate(() =>
-      localStorage.getItem("dc-code-paste:draft-history:v1"),
-    );
+    await expect.poll(async () => (await readActiveDraft(page))?.markdownDraft).toBe(markdown);
+    const history = await readWorkspaceRaw(page, "history");
     await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("문서 구조가 보관 한도를 넘었습니다");
     await expect(page.getByLabel("Markdown 원문")).toHaveValue(markdown);
     expect(await editor.textContent()).toBe(originalText);
-    const current = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), draftKey);
+    const current = JSON.parse((await readWorkspaceRaw(page, "content"))!);
     expect(current.document).toEqual(original.document);
     expect(current.preferences).toEqual(original.preferences);
-    expect(await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1"))).toBe(
-      history,
-    );
+    expect(await readWorkspaceRaw(page, "history")).toBe(history);
 
     await openTool(page, "저장함");
     const downloaded = page.waitForEvent("download");

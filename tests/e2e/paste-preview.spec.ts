@@ -1,3 +1,4 @@
+import { readWorkspaceRaw } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -144,9 +145,7 @@ test("starts a news template and preserves the previous draft", async ({ page })
   await expect(page.locator(".article-editor")).toContainText("뉴스 제목을 입력하세요");
   await expect(page.locator(".article-editor .dc-summary-box")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "칼럼 템플릿", exact: true })).toBeVisible();
-  expect(
-    await page.evaluate(() => localStorage.getItem("dc-code-paste:draft-history:v1")),
-  ).toContain("DC-CODE-PASTE");
+  expect(await readWorkspaceRaw(page, "history")).toContain("DC-CODE-PASTE");
 });
 
 test("backs up a draft and restores whitespace-heavy JSON without losing summary formatting", async ({

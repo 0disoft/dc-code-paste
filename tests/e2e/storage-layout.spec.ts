@@ -1,3 +1,4 @@
+import { readWorkspaceRaw, readActiveDraft, seedDraftHistory } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
@@ -5,27 +6,26 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./");
     await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
-    await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("dc-code-paste:draft:v1")))
-      .not.toBeNull();
-    await page.evaluate(() => {
-      const draft = JSON.parse(localStorage.getItem("dc-code-paste:draft:v1")!);
-      const entries = Array.from({ length: 10 }, (_, index) => ({
-        ...draft,
-        id: `storage-${index}`,
-        name: `${index} ${"긴 제목의 초안과 프리셋 ".repeat(4)}`,
-        createdAt: draft.updatedAt,
-      }));
-      localStorage.setItem("dc-code-paste:draft-history:v1", JSON.stringify(entries));
+    await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+    const draft = (await readActiveDraft(page))!;
+    const entries = Array.from({ length: 10 }, (_, index) => ({
+      ...draft,
+      id: "storage-" + index,
+      name: index + " " + "긴 제목의 초안과 프리셋 ".repeat(4),
+      createdAt: draft.updatedAt,
+    }));
+    await seedDraftHistory(page, entries);
+    await page.evaluate((records) => {
       localStorage.setItem(
         "dc-code-paste:presets:v1",
         JSON.stringify({
           version: 1,
-          presets: entries.map((entry) => ({ ...entry, version: 1 })),
+          presets: records.map((entry) => ({ ...entry, version: 1 })),
         }),
       );
-    });
+    }, entries);
     await page.reload();
+    await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "저장함", exact: true }).click();
 

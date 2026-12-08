@@ -1,3 +1,4 @@
+import { readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -64,11 +65,7 @@ test("restores preferences when the replacement has identical content", async ({
   await expect(page.locator(".editor-surface")).toHaveClass(/editor-surface-dark/);
   await expect(page.getByRole("button", { name: "다시 실행", exact: true })).toBeEnabled();
   await expect
-    .poll(() =>
-      page.evaluate(
-        () => JSON.parse(localStorage.getItem("dc-code-paste:draft:v1") ?? "null")?.preferences,
-      ),
-    )
+    .poll(async () => (await readActiveDraft(page))?.preferences)
     .toMatchObject({
       bodyFontFamily: expect.stringContaining("Georgia"),
       documentTheme: "darkEditorial",

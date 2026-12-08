@@ -1,29 +1,23 @@
 import type { JSONContent } from "@tiptap/core";
+import type { DraftRepository } from "#lib/editor/draft-repository.ts";
 import {
-  appendDraftHistorySnapshot,
   createDraftHistorySnapshot,
-  deleteDraftHistorySnapshot,
-  readDraftHistorySnapshots,
-  renameDraftHistorySnapshot,
-  isManualDraftSnapshot,
-  maxSavedDraftCount,
   type DraftHistorySnapshot,
   type DraftPreferences,
 } from "#lib/editor/draft-storage.ts";
+import { draftFingerprint, type DraftData } from "./draft-persistence.ts";
 
-type DraftData = { document: JSONContent; preferences: DraftPreferences; markdownDraft?: string };
 type DraftHistoryState = "idle" | "saved" | "error" | "full";
-type DraftHistoryStorage = Storage;
-
 type DraftHistoryOptions = {
   autoIntervalMs: number;
-  getStorage: () => DraftHistoryStorage | undefined;
+  getRepository: () =>
+    | Pick<DraftRepository, "history" | "appendHistory" | "updateHistory">
+    | undefined;
+  getDraftId: () => string | undefined;
   getCurrent: () => DraftData;
-  cloneDocument: (document: JSONContent) => JSONContent;
-  clonePreferences: (preferences: DraftPreferences) => DraftPreferences;
-  applySnapshot: (snapshot: DraftData) => void;
   setHistory: (history: DraftHistorySnapshot[]) => void;
   setState: (state: DraftHistoryState) => void;
+  onChanged: (id: string) => void;
 };
 
 export function draftHistoryFingerprint(
@@ -31,7 +25,7 @@ export function draftHistoryFingerprint(
   preferences: DraftPreferences,
   markdownDraft = "",
 ) {
-  return JSON.stringify({ document, preferences, markdownDraft });
+  return draftFingerprint({ document, preferences, markdownDraft });
 }
 
 export function createDraftHistoryController(options: DraftHistoryOptions) {
@@ -39,203 +33,132 @@ export function createDraftHistoryController(options: DraftHistoryOptions) {
   let lastSavedAt = 0;
   let savedStateTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-
-  function current() {
-    const value = options.getCurrent();
-    return {
-      document: options.cloneDocument(value.document),
-      preferences: options.clonePreferences(value.preferences),
-      ...(value.markdownDraft ? { markdownDraft: value.markdownDraft } : {}),
-    };
-  }
-
-  function currentFingerprint() {
-    const value = current();
-    return draftHistoryFingerprint(value.document, value.preferences, value.markdownDraft);
-  }
+  let automaticInFlight = false;
 
   function setState(value: DraftHistoryState) {
-    if (value !== "saved" && savedStateTimer !== undefined) {
-      clearTimeout(savedStateTimer);
-      savedStateTimer = undefined;
-    }
+    clearTimeout(savedStateTimer);
+    savedStateTimer = undefined;
     if (!disposed) options.setState(value);
   }
 
-  function markBaseline(value: DraftData = current()) {
-    lastFingerprint = draftHistoryFingerprint(
-      value.document,
-      value.preferences,
-      value.markdownDraft,
-    );
+  function markBaseline(value: DraftData = options.getCurrent()) {
+    lastFingerprint = draftFingerprint(value);
     lastSavedAt = Date.now();
   }
 
-  function refresh() {
-    const storage = options.getStorage();
-    const history = storage ? readDraftHistorySnapshots(storage) : [];
-    if (!disposed) options.setHistory(history);
-    return history;
+  function initialize(history: DraftHistorySnapshot[]) {
+    options.setHistory(history);
+    lastFingerprint = history[0] ? draftFingerprint(history[0]) : "";
+    lastSavedAt = Date.now();
+    setState("idle");
   }
 
-  function initialize() {
-    const history = refresh();
-    if (history[0]) {
-      markBaseline({
-        document: options.cloneDocument(history[0].document),
-        preferences: options.clonePreferences(history[0].preferences),
-        markdownDraft: history[0].markdownDraft,
-      });
-    } else {
-      lastFingerprint = "";
-      lastSavedAt = Date.now();
+  async function refresh(id = options.getDraftId()) {
+    const repository = options.getRepository();
+    if (!id || !repository || disposed) return;
+    try {
+      const history = await repository.history(id);
+      if (!disposed && id === options.getDraftId()) options.setHistory(history);
+      return history;
+    } catch {
+      if (id === options.getDraftId()) setState("error");
     }
   }
 
   function setSavedState() {
-    if (savedStateTimer !== undefined) clearTimeout(savedStateTimer);
     setState("saved");
-    savedStateTimer = setTimeout(() => {
-      savedStateTimer = undefined;
-      setState("idle");
-    }, 1300);
+    savedStateTimer = setTimeout(() => setState("idle"), 1300);
   }
 
-  function save({ automatic, force = false }: { automatic: boolean; force?: boolean }) {
-    if (disposed) return false;
-    const storage = options.getStorage();
-    if (!storage) {
+  async function save(
+    { automatic, force = false }: { automatic: boolean; force?: boolean },
+    value = options.getCurrent(),
+  ) {
+    const id = options.getDraftId();
+    const repository = options.getRepository();
+    if (!id || !repository || disposed) {
       setState("error");
       return false;
     }
-
-    if (
-      !automatic &&
-      readDraftHistorySnapshots(storage).filter(isManualDraftSnapshot).length >= maxSavedDraftCount
-    ) {
-      refresh();
-      setState("full");
-      return false;
-    }
-    const value = current();
-    const fingerprint = draftHistoryFingerprint(
-      value.document,
-      value.preferences,
-      value.markdownDraft,
-    );
+    const fingerprint = draftFingerprint(value);
     if (automatic && !force && fingerprint === lastFingerprint) return false;
-
     const snapshot = createDraftHistorySnapshot(
       value.document,
       value.preferences,
       value.markdownDraft,
       automatic ? "automatic" : "manual",
     );
-    const history = appendDraftHistorySnapshot(storage, snapshot);
-    if (history[0]?.id !== snapshot.id) {
-      setState("error");
+    try {
+      const response = await repository.appendHistory(id, snapshot);
+      if (response.status === "saved" && !disposed) options.onChanged(id);
+      if (disposed || id !== options.getDraftId()) return false;
+      options.setHistory(response.history);
+      if (response.status !== "saved") {
+        setState(response.status === "full" ? "full" : "error");
+        return false;
+      }
+      lastFingerprint = fingerprint;
+      lastSavedAt = Date.now();
+      if (!automatic) setSavedState();
+      return true;
+    } catch {
+      if (id === options.getDraftId()) setState("error");
       return false;
     }
-
-    options.setHistory(history);
-    lastFingerprint = fingerprint;
-    lastSavedAt = Date.now();
-    if (!automatic) setSavedState();
-    return true;
   }
 
-  function checkpointBeforeReplacement() {
-    if (disposed) return false;
-    const fingerprint = currentFingerprint();
-    // A loaded baseline may never have been saved, or its recovery point may have been deleted.
-    const hasRecoveryPoint = refresh().some(
-      (snapshot) =>
-        draftHistoryFingerprint(snapshot.document, snapshot.preferences, snapshot.markdownDraft) ===
-        fingerprint,
-    );
-    return hasRecoveryPoint || save({ automatic: true, force: true });
+  async function checkpointBeforeReplacement() {
+    const id = options.getDraftId();
+    const value = options.getCurrent();
+    const fingerprint = draftFingerprint(value);
+    const history = await refresh(id);
+    if (!history || disposed || id !== options.getDraftId()) return false;
+    if (history.some((item) => draftFingerprint(item) === fingerprint)) return true;
+    return save({ automatic: true, force: true }, value);
   }
 
   function maybeSaveAutomatic() {
-    if (Date.now() - lastSavedAt >= options.autoIntervalMs) {
-      void save({ automatic: true });
-    }
+    if (automaticInFlight || Date.now() - lastSavedAt < options.autoIntervalMs) return;
+    automaticInFlight = true;
+    void save({ automatic: true }).finally(() => {
+      automaticInFlight = false;
+    });
   }
 
-  function restore(snapshot: DraftHistorySnapshot) {
-    if (!checkpointBeforeReplacement()) return false;
-    const value = {
-      document: options.cloneDocument(snapshot.document),
-      preferences: options.clonePreferences(snapshot.preferences),
-      ...(snapshot.markdownDraft ? { markdownDraft: snapshot.markdownDraft } : {}),
-    };
-    options.applySnapshot(value);
-    markBaseline(value);
-    setState("idle");
-    return true;
-  }
-
-  function rename(id: string, name: string) {
-    if (disposed) return false;
-    const storage = options.getStorage();
-    if (!storage) {
-      setState("error");
+  async function mutateHistory(key: string, name: string | null) {
+    const id = options.getDraftId();
+    const repository = options.getRepository();
+    if (!id || !repository || disposed) return false;
+    try {
+      const response = await repository.updateHistory(id, key, name);
+      if (response.status === "saved" && !disposed) options.onChanged(id);
+      if (disposed || id !== options.getDraftId()) return false;
+      options.setHistory(response.history);
+      setState(
+        response.status === "saved" ? "idle" : response.status === "full" ? "full" : "error",
+      );
+      return response.status === "saved";
+    } catch {
+      if (id === options.getDraftId()) setState("error");
       return false;
     }
-    const entries = readDraftHistorySnapshots(storage);
-    const target = entries.find((item) => item.id === id);
-    if (
-      name.trim() &&
-      target &&
-      !isManualDraftSnapshot(target) &&
-      entries.filter(isManualDraftSnapshot).length >= maxSavedDraftCount
-    ) {
-      setState("full");
-      return false;
-    }
-    const result = renameDraftHistorySnapshot(storage, id, name);
-    if (!result.saved) {
-      setState("error");
-      return false;
-    }
-    options.setHistory(result.snapshots);
-    return true;
-  }
-
-  function remove(id: string) {
-    if (disposed) return false;
-    const storage = options.getStorage();
-    if (!storage) {
-      setState("error");
-      return false;
-    }
-    const result = deleteDraftHistorySnapshot(storage, id);
-    if (!result.saved) {
-      setState("error");
-      return false;
-    }
-    options.setHistory(result.snapshots);
-    setState("idle");
-    return true;
   }
 
   function dispose() {
     disposed = true;
-    if (savedStateTimer !== undefined) clearTimeout(savedStateTimer);
-    savedStateTimer = undefined;
+    clearTimeout(savedStateTimer);
   }
 
   return {
-    currentFingerprint,
+    currentFingerprint: () => draftFingerprint(options.getCurrent()),
     checkpointBeforeReplacement,
     refresh,
     initialize,
     setSavedState,
     save,
     maybeSaveAutomatic,
-    restore,
-    rename,
-    remove,
+    rename: (key: string, name: string) => mutateHistory(key, name),
+    remove: (key: string) => mutateHistory(key, null),
     markBaseline,
     dispose,
   };
