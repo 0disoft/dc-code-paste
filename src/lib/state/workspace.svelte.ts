@@ -101,6 +101,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { defaultProseFontFamily } from "#lib/dc/font-stacks.ts";
 
 import { sanitizeReadableTextColor } from "#lib/dc/sanitize-style.ts";
+import { createEditorDocumentReader, snapshotJson } from "#lib/editor/document-snapshot.ts";
 import { documentTextColors } from "#lib/dc/document-colors.ts";
 
 import {
@@ -344,7 +345,10 @@ export function createWorkspaceState() {
 
   let linkInput = $state<HTMLInputElement>();
 
-  let documentJson = $state<JSONContent>(structuredClone(sampleDocument));
+  const readDocument = createEditorDocumentReader();
+  let documentSnapshot = $state.raw(snapshotJson(structuredClone(sampleDocument)));
+  const documentJson = $derived(documentSnapshot.toJSON());
+  let lastEditorDocument: Editor["state"]["doc"] | undefined;
 
   let language = $state<DcLanguageId>(defaultLanguage);
 
@@ -390,6 +394,7 @@ export function createWorkspaceState() {
   let previewOutput = $state.raw<RenderedPublication>();
   const html = $derived(previewOutput?.html ?? "");
   let previewVisible = $state(false);
+  let previewJustOpened = false;
 
   let isRendering = $state(false);
   let previewError = $state("");
@@ -501,7 +506,7 @@ export function createWorkspaceState() {
   const readSentenceRelations = createSentenceRelationReader();
   const readingExperiment = createReadingExperimentState({
     editor: () => {
-      void documentJson;
+      void documentSnapshot;
       return editor;
     },
     exportOptions,
@@ -509,13 +514,13 @@ export function createWorkspaceState() {
   });
   const writingPurpose = createWritingPurposeState({
     editor: () => {
-      void documentJson;
+      void documentSnapshot;
       return editor;
     },
   });
   const thoughtFragments = createThoughtFragmentsState({
     editor: () => {
-      void documentJson;
+      void documentSnapshot;
       return editor;
     },
     language: () => language,
@@ -577,8 +582,6 @@ export function createWorkspaceState() {
       markdownDraft,
     }),
     canPersist: () => canPersistDraft,
-    cloneDocument: cloneDocumentContent,
-    clonePreferences: cloneDraftPreferences,
     setState(value) {
       draftSaveState = value;
     },
@@ -645,7 +648,7 @@ export function createWorkspaceState() {
   });
   const previewRenderer = createWorkspacePreviewRenderer({
     debounceMs: previewRenderDebounceMs,
-    renderDocument: exportSession.exportDocument,
+    renderDocument: exportSession.exportSnapshot,
     setOutput(value) {
       previewOutput = value;
     },
@@ -666,10 +669,7 @@ export function createWorkspaceState() {
   const isCopyDisabled = $derived.by(() => {
     if (activeCopyChannel || editorMountState !== "ready" || (previewVisible && isRendering))
       return true;
-    const blocks = documentJson.content;
-    if (!blocks?.length) return true;
-    const onlyBlock = blocks[0];
-    return blocks.length === 1 && onlyBlock.type === "paragraph" && !onlyBlock.content?.length;
+    return documentSnapshot.isEmpty;
   });
 
   const sourceCopyLabel = $derived(
@@ -905,7 +905,7 @@ export function createWorkspaceState() {
       }
       invalidDraftRaw = "";
       canPersistDraft = true;
-      scheduleDraftPersist(documentJson, currentDraftPreferences());
+      scheduleDraftPersist();
     } catch {
       // Keep the original draft and the warning visible when storage remains blocked.
     }
@@ -993,7 +993,7 @@ export function createWorkspaceState() {
       refreshEditorState(editor);
       documentReplacementVersion += 1;
     } else {
-      documentJson = nextDocument;
+      documentSnapshot = snapshotJson(nextDocument);
       applyDraftPreferences(preferences);
     }
     return true;
@@ -1470,7 +1470,7 @@ export function createWorkspaceState() {
 
   function capturePublication(): PublicationSnapshot {
     return {
-      document: documentJson,
+      document: documentSnapshot,
       options: exportOptions(),
       preferences: untrack(currentDraftPreferences),
     };
@@ -1478,7 +1478,7 @@ export function createWorkspaceState() {
 
   function matchesCurrentPublication(snapshot: PublicationSnapshot) {
     return (
-      snapshot.document === documentJson &&
+      snapshot.document === documentSnapshot &&
       JSON.stringify(snapshot.options) === JSON.stringify(exportOptions())
     );
   }
@@ -1502,11 +1502,21 @@ export function createWorkspaceState() {
   }
 
   function setPreviewVisible(value: boolean) {
+    if (previewVisible === value) return;
+    previewJustOpened = value;
     previewVisible = value;
   }
 
-  function scheduleDraftPersist(nextDocument: JSONContent, preferences: DraftPreferences) {
-    draftPersistence.schedule({ document: nextDocument, preferences, markdownDraft });
+  function scheduleDraftPersist() {
+    const document = documentSnapshot;
+    const preferences = currentDraftPreferences();
+    // The Markdown draft changes even while its panel is closed.
+    const markdown = markdownDraft;
+    draftPersistence.schedule(() => ({
+      document: document.toJSON(),
+      preferences,
+      markdownDraft: markdown,
+    }));
   }
 
   function flushScheduledDraftPersist() {
@@ -1732,7 +1742,11 @@ export function createWorkspaceState() {
   }
 
   function refreshEditorState(nextEditor: Editor) {
-    documentJson = nextEditor.getJSON();
+    const nextDocument = nextEditor.state.doc;
+    if (nextDocument !== lastEditorDocument) {
+      lastEditorDocument = nextDocument;
+      documentSnapshot = readDocument(nextDocument);
+    }
     syncBlockLabelDraft(nextEditor);
     syncTutorialBlockTarget(nextEditor);
     syncCalloutColorDraft(nextEditor);
@@ -2816,12 +2830,14 @@ export function createWorkspaceState() {
       });
       if (!operation) return;
       const snapshot = capturePublication();
-      const plainText = exportDocumentToPlainText(snapshot.document);
+      const document = snapshot.document.toJSON();
+      const plainText = exportDocumentToPlainText(document);
       const isCurrent = () => operation.isCurrent() && matchesCurrentPublication(snapshot);
       await copyDcPreview({
-        document: snapshot.document,
+        document,
         exportOptions: snapshot.options,
-        renderDocument: exportSession.exportDocument,
+        renderDocument: (_document, options) =>
+          exportSession.exportSnapshot(snapshot.document, options),
         plainText,
         onCopied(value) {
           if (operation.isCurrent())
@@ -2850,7 +2866,7 @@ export function createWorkspaceState() {
         else copyState = value;
       });
       if (!operation) return;
-      const plainText = exportDocumentToPlainText(output.snapshot.document);
+      const plainText = exportDocumentToPlainText(output.snapshot.document.toJSON());
       failedCopyOutput = undefined;
       await copyRenderedHtml({
         html: output.html,
@@ -2880,7 +2896,7 @@ export function createWorkspaceState() {
     channel: CopiedOutput["channel"],
   ) {
     const output = createCopiedOutput(
-      snapshot.document,
+      snapshot.document.toJSON(),
       snapshot.preferences,
       html,
       plainText,
@@ -3106,7 +3122,7 @@ export function createWorkspaceState() {
       invalidDraftRaw = draftRead.invalidRaw ?? "";
       invalidDraftBackupKey = draftRead.backupKey ?? "";
       if (draftRead.snapshot) {
-        documentJson = cloneDocumentContent(draftRead.snapshot.document);
+        documentSnapshot = snapshotJson(cloneDocumentContent(draftRead.snapshot.document));
         applyDraftPreferences(cloneDraftPreferences(draftRead.snapshot.preferences));
         markdownDraft = draftRead.snapshot.markdownDraft ?? "";
         draftPersistence.acceptRemote(observedRaw, draftRead.snapshot);
@@ -3266,7 +3282,15 @@ export function createWorkspaceState() {
 
   $effect(() => {
     if (!previewVisible && !isCopiedOutputOpen) return;
-    previewRenderer.schedulePreviewRender(capturePublication());
+    const snapshot = capturePublication();
+    const immediately = previewJustOpened;
+    previewJustOpened = false;
+    const previous = untrack(() => (previewError ? undefined : previewOutput));
+    if (previous && untrack(() => matchesCurrentPublication(previous.snapshot))) {
+      previewOutput = { snapshot, html: previous.html };
+      return;
+    }
+    previewRenderer.schedulePreviewRender(snapshot, immediately ? 0 : undefined);
     return clearScheduledPreviewRender;
   });
 
@@ -3277,11 +3301,7 @@ export function createWorkspaceState() {
       return;
     }
 
-    const nextDocument = documentJson;
-    const preferences = currentDraftPreferences();
-    // Track both typed and generated text, even while the Markdown panel is closed.
-    void markdownDraft;
-    untrack(() => scheduleDraftPersist(nextDocument, preferences));
+    scheduleDraftPersist();
     return clearScheduledDraftPersist;
   });
   return {
@@ -3333,7 +3353,7 @@ export function createWorkspaceState() {
       return editorSelectionRevision;
     },
     get documentSources() {
-      void documentJson;
+      void documentSnapshot;
       return readDocumentSources(editor?.state.doc);
     },
     navigateSentenceSource(href: string, from: number, to: number) {
@@ -3382,11 +3402,11 @@ export function createWorkspaceState() {
       return readSelectionReadingIntent(editor?.state);
     },
     get readingPassages() {
-      void documentJson;
+      void documentSnapshot;
       return readReadingPassages(editor?.state.doc);
     },
     get sentenceRelations() {
-      void documentJson;
+      void documentSnapshot;
       return readSentenceRelations(editor?.state.doc);
     },
     readingExperiment,
@@ -3465,7 +3485,7 @@ export function createWorkspaceState() {
       return true;
     },
     get emphasisReview() {
-      void documentJson;
+      void documentSnapshot;
       return readEmphasisReview(editor?.state.doc);
     },
     get activeEmphasisPassage() {
@@ -3520,7 +3540,7 @@ export function createWorkspaceState() {
       return documentReplacementVersion;
     },
     get documentOutline() {
-      void documentJson;
+      void documentSnapshot;
       return editor ? documentOutline(editor.state.doc) : [];
     },
     get activeOutlineIndex() {
@@ -3598,8 +3618,8 @@ export function createWorkspaceState() {
     get documentJson() {
       return documentJson;
     },
-    set documentJson(value) {
-      documentJson = value;
+    get documentSummary() {
+      return documentSnapshot.summary();
     },
     get language() {
       return language;
@@ -4049,7 +4069,6 @@ export function createWorkspaceState() {
     setPreviewVisible,
     retryPreview,
     retryEditor,
-    scheduleDraftPersist,
     normalizeBlockLabel,
     normalizeEditableBlockValue,
     editableBlockLabelFallback,

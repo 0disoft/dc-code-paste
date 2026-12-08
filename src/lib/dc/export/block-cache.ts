@@ -1,9 +1,8 @@
-const maxEntries = 100;
 const maxBytes = 4 * 1024 * 1024;
 
 type CachedBlock = { html: string; bytes: number };
 
-export function createBlockRenderCache() {
+export function createBlockRenderCache(maxEntries = 100) {
   const entries = new Map<string, CachedBlock>();
   const pending = new Map<string, Promise<string>>();
   let bytes = 0;

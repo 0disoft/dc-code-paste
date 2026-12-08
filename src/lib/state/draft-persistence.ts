@@ -3,7 +3,7 @@ import {
   createDraftSnapshot,
   draftStorageKey,
   parseDraftSnapshot,
-  writeDraftSnapshot,
+  storeDraftSnapshot,
   type DraftPreferences,
   type DraftSnapshot,
 } from "#lib/editor/draft-storage.ts";
@@ -18,8 +18,6 @@ type DraftPersistenceOptions = {
   getStorage: () => DraftStorage | undefined;
   getCurrent: () => DraftData;
   canPersist: () => boolean;
-  cloneDocument: (document: JSONContent) => JSONContent;
-  clonePreferences: (preferences: DraftPreferences) => DraftPreferences;
   setState: (state: DraftSaveState) => void;
   setSavedAt: (updatedAt: string) => void;
   onSaved: () => void;
@@ -34,8 +32,6 @@ export function createDraftPersistenceController({
   getStorage,
   getCurrent,
   canPersist,
-  cloneDocument,
-  clonePreferences,
   setState,
   setSavedAt,
   onSaved,
@@ -80,7 +76,7 @@ export function createDraftPersistenceController({
     publishState("conflict");
   }
 
-  function persist(data: DraftData) {
+  function persist(data: DraftData, observedFingerprint?: string) {
     if (disposed) return false;
     const storage = getStorage();
     if (!storage) {
@@ -100,37 +96,36 @@ export function createDraftPersistenceController({
       return state !== "conflict";
     }
 
-    const snapshot = createDraftSnapshot(
-      cloneDocument(data.document),
-      clonePreferences(data.preferences),
-      data.markdownDraft,
-    );
+    const snapshot = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
     publishState("saving");
-    if (!writeDraftSnapshot(storage, snapshot)) {
+    const written = storeDraftSnapshot(storage, snapshot);
+    if (written === undefined) {
       publishState("error");
       return false;
     }
 
-    lastObservedRaw = JSON.stringify(snapshot);
-    lastSavedFingerprint = fingerprint(snapshot);
+    lastObservedRaw = written;
+    lastSavedFingerprint = observedFingerprint ?? fingerprint(snapshot);
     setSavedAt(snapshot.updatedAt);
     publishState("saved");
     onSaved();
     return true;
   }
 
-  function schedule(data: DraftData) {
+  function schedule(readDraft: () => DraftData) {
     clearScheduled();
     if (disposed || state === "conflict") return;
-    if (fingerprint(data) === lastSavedFingerprint) {
-      publishState("saved");
-      return;
-    }
     publishState("dirty");
     timer = setTimeout(() => {
       timer = undefined;
-      persist(data);
+      persistIfChanged(readDraft());
     }, debounceMs);
+  }
+
+  function persistIfChanged(data: DraftData) {
+    const nextFingerprint = fingerprint(data);
+    if (nextFingerprint === lastSavedFingerprint) publishState("saved");
+    else persist(data, nextFingerprint);
   }
 
   function persistCurrent() {
@@ -139,9 +134,9 @@ export function createDraftPersistenceController({
 
   function flush() {
     clearScheduled();
-    if (!disposed && canPersist() && (state === "dirty" || state === "error")) {
-      persistCurrent();
-    }
+    if (disposed || !canPersist()) return;
+    if (state === "dirty") persistIfChanged(getCurrent());
+    else if (state === "error") persistCurrent();
   }
 
   function retry() {

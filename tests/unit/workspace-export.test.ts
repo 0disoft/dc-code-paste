@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JSONContent } from "@tiptap/core";
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
+import { snapshotJson } from "#lib/editor/document-snapshot.ts";
 import { copyDcHtmlWhenReady } from "#lib/dc/clipboard.ts";
 import {
   copyDcPreview,
@@ -39,7 +40,7 @@ function document(text: string): JSONContent {
 
 function publication(document: JSONContent): PublicationSnapshot {
   return {
-    document,
+    document: snapshotJson(document),
     options,
     preferences: {
       ...options,
@@ -67,13 +68,21 @@ function createRenderer() {
   const setOutput = vi.fn<(output: RenderedPublication) => void>((output) => setHtml(output.html));
   const setIsRendering = vi.fn<(isRendering: boolean) => void>();
   const setError = vi.fn<(error: string) => void>();
+  const renderDocument = vi.fn<
+    (
+      document: PublicationSnapshot["document"],
+      options: DcExportOptions,
+      signal: AbortSignal,
+    ) => Promise<string>
+  >((document, options) => exportDocumentToDcHtml(document.toJSON(), options));
   const renderer = createWorkspacePreviewRenderer({
     debounceMs: 90,
+    renderDocument,
     setOutput,
     setIsRendering,
     setError,
   });
-  return { renderer, setHtml, setOutput, setIsRendering, setError };
+  return { renderer, renderDocument, setHtml, setOutput, setIsRendering, setError };
 }
 
 describe("workspace preview render lifecycle", () => {
@@ -93,10 +102,11 @@ describe("workspace preview render lifecycle", () => {
     vi.mocked(exportDocumentToDcHtml)
       .mockReturnValueOnce(old.promise)
       .mockResolvedValueOnce("new-html");
-    const { renderer, setHtml, setIsRendering } = createRenderer();
+    const { renderer, renderDocument, setHtml, setIsRendering } = createRenderer();
     const oldRender = renderer.renderPreview(publication(document("old")));
 
     renderer.schedulePreviewRender(publication(document("new")));
+    expect(renderDocument.mock.calls[0][2].aborted).toBe(true);
     old.resolve("old-html");
     await oldRender;
 

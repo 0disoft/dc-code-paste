@@ -35,6 +35,7 @@ import { normalizeCodeFilename } from "#lib/highlighter/code-block-metadata.ts";
 import { normalizeHighlightLines } from "#lib/highlighter/highlight-lines.ts";
 import type { DcExportOptions, DcDocumentTheme } from "./types";
 import { createBlockRenderCache, type BlockRenderCache } from "./block-cache";
+import type { DocumentSnapshot } from "#lib/editor/document-snapshot.ts";
 
 // Includes child nodes rendered through their parent block serializer.
 export const dcExportSupportedNodeTypes = new Set([
@@ -517,11 +518,15 @@ function canCompactInheritedProseStyle(tagName: string): boolean {
   return tagName === "table" || tagName === "div" || tagName === "section";
 }
 
-function compactInheritedProseStyles(html: string, options: DcExportOptions): string {
+function compactInheritedProseStyles(
+  html: string,
+  options: DcExportOptions,
+  keptWrapperStyles = 0,
+): string {
   const inheritedFontSize = safeBodyFontSize(options);
   const inheritedFontFamily = safeProseFontFamily(options.bodyFontFamily);
-  let keptInheritedFontSizeCount = 0;
-  let keptInheritedFontFamilyCount = 0;
+  let keptInheritedFontSizeCount = keptWrapperStyles;
+  let keptInheritedFontFamilyCount = keptWrapperStyles;
 
   return html.replace(
     /<([a-z][\w-]*)([^<>]*?)\sstyle="([^"]*)"/gi,
@@ -2291,18 +2296,11 @@ async function renderBlockAsync(
   node: JSONContent,
   options: DcExportOptions,
   context: RenderContext = {},
-  cache?: BlockRenderCache,
 ): Promise<string> {
   switch (node.type) {
     case "doc": {
       const children = await Promise.all(
-        childrenOf(node).map((child) =>
-          cache
-            ? cache.render(JSON.stringify([child, options, context]), () =>
-                renderBlockAsync(child, options, context),
-              )
-            : renderBlockAsync(child, options, context),
-        ),
+        childrenOf(node).map((child) => renderBlockAsync(child, options, context)),
       );
       return children.join("");
     }
@@ -2366,16 +2364,29 @@ async function exportDocumentWithBlockCache(
     return "";
   }
 
+  const publicDocument = relationFreeDocument(document);
+  const body =
+    cache && publicDocument.type === "doc"
+      ? (
+          await Promise.all(
+            childrenOf(publicDocument).map((child) =>
+              cache.render(JSON.stringify([child, options]), () =>
+                renderTopLevelBlock(child, options),
+              ),
+            ),
+          )
+        ).join("")
+      : await renderTopLevelBlock(publicDocument, options);
+  const footer = options.includeAttribution ? renderAttributionFooter(options) : "";
+  return compactInheritedProseStyles(wrapExportBody(body + footer, options), options);
+}
+
+function renderTopLevelBlock(node: JSONContent, options: DcExportOptions) {
+  return renderBlockAsync(node, options, { proseTableSafe: true });
+}
+
+function wrapExportBody(body: string, options: DcExportOptions) {
   const palette = documentPalette(options);
-  const body = await renderBlockAsync(
-    relationFreeDocument(document),
-    options,
-    { proseTableSafe: true },
-    cache,
-  );
-  const bodyWithAttribution = options.includeAttribution
-    ? `${body}${renderAttributionFooter(options)}`
-    : body;
   const tableStyle = joinStyle({
     width: "100%",
     "border-collapse": "collapse",
@@ -2395,10 +2406,33 @@ async function exportDocumentWithBlockCache(
     "box-sizing": "border-box",
   });
 
-  return compactInheritedProseStyles(
-    `<table width="100%" cellpadding="0" cellspacing="0" bgcolor="${palette.fallbackBackground}" role=none style="${tableStyle}"><tbody><tr><td style="${cellStyle}">${bodyWithAttribution}</td></tr></tbody></table>`,
-    options,
-  );
+  return `<table width="100%" cellpadding="0" cellspacing="0" bgcolor="${palette.fallbackBackground}" role=none style="${tableStyle}"><tbody><tr><td style="${cellStyle}">${body}</td></tr></tbody></table>`;
+}
+
+function compactWrappedContent(html: string, options: DcExportOptions) {
+  // The outer table and its cell already preserve both inherited font declarations.
+  return compactInheritedProseStyles(html, options, 2);
+}
+
+async function renderSnapshotBlocks(
+  blocks: JSONContent[],
+  render: (block: JSONContent) => Promise<string>,
+  signal?: AbortSignal,
+): Promise<string> {
+  const batchSize = 24;
+  const html: string[] = [];
+  let lastYield = performance.now();
+  for (let start = 0; start < blocks.length; start += batchSize) {
+    signal?.throwIfAborted();
+    html.push((await Promise.all(blocks.slice(start, start + batchSize).map(render))).join(""));
+    if (signal && start + batchSize < blocks.length && performance.now() - lastYield >= 8) {
+      // Let a newer editor action abort this request before launching another batch.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYield = performance.now();
+    }
+  }
+  signal?.throwIfAborted();
+  return html.join("");
 }
 
 export async function exportDocumentToDcHtml(
@@ -2410,10 +2444,50 @@ export async function exportDocumentToDcHtml(
 
 export function createDcExportSession() {
   const cache = createBlockRenderCache();
+  const snapshotCache = createBlockRenderCache(1_200);
+  const blockIds = new WeakMap<JSONContent, number>();
+  let lastBlockId = 0;
+
   return {
     exportDocument(document: JSONContent, options: DcExportOptions) {
       return exportDocumentWithBlockCache(document, options, cache);
     },
-    dispose: cache.dispose,
+    async exportSnapshot(
+      snapshot: DocumentSnapshot,
+      options: DcExportOptions,
+      signal?: AbortSignal,
+    ) {
+      signal?.throwIfAborted();
+      const document = snapshot.toJSON();
+      if (!hasRenderableDocumentContent(document)) return "";
+      if (document.type !== "doc") return exportDocumentWithBlockCache(document, options, cache);
+      const { includeAttribution, ...blockOptions } = options;
+      const optionsKey = JSON.stringify(blockOptions);
+      const body = await renderSnapshotBlocks(
+        childrenOf(document),
+        (block) => {
+          let id = blockIds.get(block);
+          if (id === undefined) {
+            id = ++lastBlockId;
+            blockIds.set(block, id);
+          }
+          return snapshotCache.render(`${id}:${optionsKey}`, async () =>
+            compactWrappedContent(
+              await renderTopLevelBlock(relationFreeDocument(block), blockOptions),
+              blockOptions,
+            ),
+          );
+        },
+        signal,
+      );
+      const footer = includeAttribution
+        ? compactWrappedContent(renderAttributionFooter(options), options)
+        : "";
+      return wrapExportBody(body + footer, options);
+    },
+    dispose() {
+      cache.dispose();
+      snapshotCache.dispose();
+    },
   };
 }

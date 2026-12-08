@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 
 import { copyDcHtml, copyDcHtmlWhenReady, copyPlainText } from "#lib/dc/clipboard.ts";
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
+import type { DocumentSnapshot } from "#lib/editor/document-snapshot.ts";
 import type { DraftPreferences } from "#lib/editor/draft-storage.ts";
 
 type RenderDocument = (document: JSONContent, options: DcExportOptions) => Promise<string>;
@@ -9,7 +10,7 @@ type RenderDocument = (document: JSONContent, options: DcExportOptions) => Promi
 export type WorkspaceCopyState = "idle" | "copied" | "error" | "render-error";
 
 export type PublicationSnapshot = {
-  document: JSONContent;
+  document: DocumentSnapshot;
   options: DcExportOptions;
   preferences: DraftPreferences;
 };
@@ -18,7 +19,11 @@ export type RenderedPublication = { snapshot: PublicationSnapshot; html: string 
 
 type PreviewRendererOptions = {
   debounceMs: number;
-  renderDocument?: RenderDocument;
+  renderDocument: (
+    document: DocumentSnapshot,
+    options: DcExportOptions,
+    signal: AbortSignal,
+  ) => Promise<string>;
   setOutput: (output: RenderedPublication) => void;
   setIsRendering: (isRendering: boolean) => void;
   setError: (error: string) => void;
@@ -140,17 +145,20 @@ export function createCopyFeedbackController() {
 
 export function createWorkspacePreviewRenderer({
   debounceMs,
-  renderDocument = exportDocumentToDcHtml,
+  renderDocument,
   setOutput,
   setIsRendering,
   setError,
 }: PreviewRendererOptions) {
   let renderTurn = 0;
   let previewRenderTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeRender: AbortController | undefined;
 
   function clearScheduledPreviewRender() {
     // Invalidate running exports as soon as the document changes or cleanup runs.
     renderTurn += 1;
+    activeRender?.abort();
+    activeRender = undefined;
     if (previewRenderTimer !== undefined) {
       clearTimeout(previewRenderTimer);
       previewRenderTimer = undefined;
@@ -160,11 +168,13 @@ export function createWorkspacePreviewRenderer({
 
   async function renderForTurn(snapshot: PublicationSnapshot, turn: number) {
     if (turn !== renderTurn) return;
+    const controller = new AbortController();
+    activeRender = controller;
     setError("");
     setIsRendering(true);
 
     try {
-      const html = await renderDocument(snapshot.document, snapshot.options);
+      const html = await renderDocument(snapshot.document, snapshot.options, controller.signal);
 
       if (turn === renderTurn) {
         setOutput({ snapshot, html });
@@ -175,6 +185,7 @@ export function createWorkspacePreviewRenderer({
       }
     } finally {
       if (turn === renderTurn) {
+        activeRender = undefined;
         setIsRendering(false);
       }
     }
@@ -185,7 +196,7 @@ export function createWorkspacePreviewRenderer({
     await renderForTurn(snapshot, renderTurn);
   }
 
-  function schedulePreviewRender(snapshot: PublicationSnapshot) {
+  function schedulePreviewRender(snapshot: PublicationSnapshot, delay = debounceMs) {
     clearScheduledPreviewRender();
     const turn = renderTurn;
     setError("");
@@ -193,7 +204,7 @@ export function createWorkspacePreviewRenderer({
     previewRenderTimer = setTimeout(() => {
       previewRenderTimer = undefined;
       void renderForTurn(snapshot, turn);
-    }, debounceMs);
+    }, delay);
   }
 
   return {

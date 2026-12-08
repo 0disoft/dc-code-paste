@@ -1,7 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JSONContent } from "@tiptap/core";
-import { createDcExportSession, type DcExportOptions } from "#lib/dc/export-document.ts";
+import {
+  createDcExportSession,
+  exportDocumentToDcHtml,
+  type DcExportOptions,
+} from "#lib/dc/export-document.ts";
 import { createBlockRenderCache } from "#lib/dc/export/block-cache.ts";
+import { snapshotJson } from "#lib/editor/document-snapshot.ts";
+import * as writingMetadata from "#lib/editor/relation-free-document.ts";
 
 const options: DcExportOptions = {
   theme: "github-dark",
@@ -22,6 +28,8 @@ function document(first: string, second: string): JSONContent {
 }
 
 describe("workspace export session", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("reflects changed content and styles while sharing a bounded cache", async () => {
     const session = createDcExportSession();
     const first = await session.exportDocument(document("old", "same"), options);
@@ -65,5 +73,71 @@ describe("workspace export session", () => {
     expect(cache.usage.entries).toBeLessThanOrEqual(100);
     cache.dispose();
     expect(cache.usage.bytes).toBe(0);
+  });
+
+  it("reuses unchanged blocks in a 300-block snapshot and invalidates them for export options", async () => {
+    const session = createDcExportSession();
+    const before = {
+      type: "doc",
+      attrs: { writingPurpose: "private purpose" },
+      content: Array.from({ length: 300 }, (_, index) => ({
+        type: "paragraph",
+        attrs: { thoughtFragmentAnchors: ["private fragment"] },
+        content: [
+          {
+            type: "text",
+            text: "Shared ",
+            marks: [{ type: "relationAnchor", attrs: { ids: ["private"] } }],
+          },
+          { type: "text", text: `paragraph ${index}` },
+        ],
+      })),
+    };
+    const after = {
+      ...before,
+      content: [document("changed", "unused").content![0], ...before.content.slice(1)],
+    };
+    const expected = await exportDocumentToDcHtml(after, options);
+    const withFooter = { ...options, includeAttribution: true };
+    const expectedWithFooter = await exportDocumentToDcHtml(after, withFooter);
+    const themed = { ...options, documentTheme: "darkEditorial" } satisfies DcExportOptions;
+    const expectedThemed = await exportDocumentToDcHtml(after, themed);
+    const stripPrivateData = vi.spyOn(writingMetadata, "relationFreeDocument");
+
+    await session.exportSnapshot(snapshotJson(before), options);
+    expect(stripPrivateData).toHaveBeenCalledTimes(300);
+    stripPrivateData.mockClear();
+    const snapshot = snapshotJson(after);
+    expect(await session.exportSnapshot(snapshot, options)).toBe(expected);
+    expect(await session.exportSnapshot(snapshot, withFooter)).toBe(expectedWithFooter);
+    expect(stripPrivateData).toHaveBeenCalledExactlyOnceWith(after.content[0]);
+    stripPrivateData.mockClear();
+    expect(await session.exportSnapshot(snapshot, themed)).toBe(expectedThemed);
+    expect(stripPrivateData).toHaveBeenCalledTimes(300);
+  });
+
+  it("stops between batches when superseded and allows the next export to finish", async () => {
+    const session = createDcExportSession();
+    const controller = new AbortController();
+    const before = {
+      type: "doc",
+      content: Array.from({ length: 300 }, (_, index) => document(`line ${index}`, "").content![0]),
+    };
+    const snapshot = snapshotJson(before);
+    const strip = writingMetadata.relationFreeDocument;
+    const visited = vi
+      .spyOn(writingMetadata, "relationFreeDocument")
+      .mockImplementationOnce((node) => {
+        controller.abort();
+        return strip(node);
+      });
+    await expect(
+      session.exportSnapshot(snapshot, options, controller.signal),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(visited.mock.calls.length).toBeLessThan(before.content.length);
+    expect(visited).not.toHaveBeenCalledWith(before.content.at(-1));
+    expect(await session.exportSnapshot(snapshot, options)).toContain("line 299");
   });
 });

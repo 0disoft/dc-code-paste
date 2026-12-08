@@ -443,15 +443,22 @@ export function readDraftHistorySnapshots(storage: DraftStorage): DraftHistorySn
   }
 }
 
-export function writeDraftSnapshot(storage: DraftStorage, snapshot: DraftSnapshot): boolean {
+export function storeDraftSnapshot(
+  storage: DraftStorage,
+  snapshot: DraftSnapshot,
+): string | undefined {
   try {
     const raw = JSON.stringify(snapshot);
-    if (!parseDraftSnapshot(raw)) return false;
+    if (!parseDraftSnapshot(raw)) return;
     storage.setItem(draftStorageKey, raw);
-    return true;
+    return raw;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function writeDraftSnapshot(storage: DraftStorage, snapshot: DraftSnapshot): boolean {
+  return storeDraftSnapshot(storage, snapshot) !== undefined;
 }
 
 export function writeDraftHistorySnapshots(

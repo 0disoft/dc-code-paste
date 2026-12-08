@@ -16,7 +16,7 @@
 
     $effect(() => {
         void retry;
-        const document = $state.snapshot(workspace.documentJson);
+        const document = workspace.documentJson;
         const options = workspace.exportOptions();
         const current = ++revision;
         busy = true;

@@ -2,7 +2,6 @@
     import { getContext } from "svelte";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
-    import type { JSONContent } from "@tiptap/core";
     import Undo2 from "@lucide/svelte/icons/undo-2";
     import Redo2 from "@lucide/svelte/icons/redo-2";
     import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -99,39 +98,14 @@
         workspace.draftSaveState === "saved" || workspace.draftSaveState === "saving",
     );
 
-    const characterCount = $derived(
-        documentText(workspace.documentJson).length.toLocaleString(),
-    );
+    const characterCount = $derived(workspace.documentSummary.characters.toLocaleString());
 
     const documentTitle = $derived.by(() => {
-        const text = firstTitleText(workspace.documentJson);
+        const { heading, paragraph } = workspace.documentSummary;
+        const text = heading || paragraph;
         if (!text) return "제목 없는 글";
         return text.length > 64 ? `${text.slice(0, 64)}…` : text;
     });
-
-    function inlineText(node: JSONContent): string {
-        return (node.content ?? [])
-            .map((child) => (typeof child.text === "string" ? child.text : ""))
-            .join("")
-            .trim();
-    }
-
-    function documentText(node: JSONContent): string {
-        return node.text ?? (node.content ?? []).map(documentText).join("");
-    }
-
-    function firstTitleText(node: JSONContent | undefined): string {
-        if (!node) return "";
-        function find(current: JSONContent, type: string): string {
-            if (current.type === type) return inlineText(current);
-            for (const child of current.content ?? []) {
-                const text = find(child, type);
-                if (text) return text;
-            }
-            return "";
-        }
-        return find(node, "heading") || find(node, "paragraph");
-    }
 
 </script>
 

@@ -56,8 +56,6 @@ function createHarness() {
     getStorage: () => storage,
     getCurrent: () => current,
     canPersist: () => true,
-    cloneDocument: (value) => structuredClone(value),
-    clonePreferences: (value) => structuredClone(value),
     setState,
     setSavedAt,
     onSaved,
@@ -88,14 +86,32 @@ describe("draft persistence lifecycle", () => {
 
   it("coalesces edits and saves only the latest document", async () => {
     const { controller, storage, setCurrent, getCurrent, onSaved } = createHarness();
-    controller.schedule(getCurrent());
+    const obsolete = vi.fn<typeof getCurrent>(getCurrent);
+    const latest = vi.fn<typeof getCurrent>(getCurrent);
+    controller.schedule(obsolete);
     await vi.advanceTimersByTimeAsync(20);
     setCurrent("latest");
-    controller.schedule(getCurrent());
+    controller.schedule(latest);
+    expect(latest).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(50);
+    expect(obsolete).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledOnce();
     expect(JSON.parse(storage.getItem(draftStorageKey) ?? "").document).toEqual(document("latest"));
     expect(onSaved).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not write again when flushing a draft that returned to the saved revision", () => {
+    const { controller, storage, getCurrent, setCurrent, setState, onSaved } = createHarness();
+    expect(controller.persistCurrent()).toBe(true);
+    const saved = storage.getItem(draftStorageKey);
+    setCurrent("temporary edit");
+    controller.schedule(getCurrent);
+    setCurrent("first");
+    controller.flush();
+    expect(setState).toHaveBeenLastCalledWith("saved");
+    expect(storage.getItem(draftStorageKey)).toBe(saved);
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("resumes saving after an invalid draft's backup fails and the original is explicitly cleared", async () => {
@@ -111,7 +127,7 @@ describe("draft persistence lifecycle", () => {
     controller.seedObserved(invalid);
     storage.removeItem(draftStorageKey);
     controller.seedObserved(null);
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     await vi.advanceTimersByTimeAsync(50);
     expect(setState).toHaveBeenLastCalledWith("saved");
     expect(setState).not.toHaveBeenCalledWith("conflict");
@@ -125,7 +141,7 @@ describe("draft persistence lifecycle", () => {
     controller.seedObserved(invalid);
     storage.removeItem(draftStorageKey);
     controller.seedObserved(null);
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     const remote = JSON.stringify(
       createDraftSnapshot(document("other tab after recovery"), preferences),
     );
@@ -150,7 +166,7 @@ describe("draft persistence lifecycle", () => {
     const { controller, storage, getCurrent, setMarkdown, setState } = createHarness();
     expect(controller.persistCurrent()).toBe(true);
     setMarkdown("# Pending draft\n\n  exact indentation\n");
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     expect(setState).toHaveBeenLastCalledWith("dirty");
     setMarkdown("# Latest pending draft\n\n\tkeep this newline\n");
     controller.flush();
@@ -159,7 +175,7 @@ describe("draft persistence lifecycle", () => {
     expect(snapshot.markdownDraft).toBe(getCurrent().markdownDraft);
     expect(setState).toHaveBeenLastCalledWith("saved");
     setMarkdown("");
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     controller.flush();
     expect(JSON.parse(storage.getItem(draftStorageKey)!)).not.toHaveProperty("markdownDraft");
   });
@@ -168,7 +184,7 @@ describe("draft persistence lifecycle", () => {
     const { controller, storage, getCurrent, setMarkdown, setState } = createHarness();
     expect(controller.persistCurrent()).toBe(true);
     setMarkdown("Local pending text");
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     const raw = JSON.stringify(
       createDraftSnapshot(getCurrent().document, preferences, "Remote pending text"),
     );
@@ -196,7 +212,7 @@ describe("draft persistence lifecycle", () => {
 
   it("stops a pending save when another tab writes a different draft", async () => {
     const { controller, storage, getCurrent, setState } = createHarness();
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     const remote = createDraftSnapshot(document("other tab"), preferences);
     const raw = JSON.stringify(remote);
     storage.setItem(draftStorageKey, raw);
@@ -209,7 +225,7 @@ describe("draft persistence lifecycle", () => {
 
   it("accepts a matching remote revision and cancels redundant saves", async () => {
     const { controller, storage, getCurrent, setState, setSavedAt } = createHarness();
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     const remote = createDraftSnapshot(getCurrent().document, preferences);
     const raw = JSON.stringify(remote);
     storage.setItem(draftStorageKey, raw);
@@ -223,13 +239,13 @@ describe("draft persistence lifecycle", () => {
 
   it("flushes a pending draft and cancels timers on disposal", async () => {
     const { controller, storage, setCurrent, getCurrent, onSaved } = createHarness();
-    controller.schedule(getCurrent());
+    controller.schedule(getCurrent);
     setCurrent("flushed");
     controller.flush();
     expect(JSON.parse(storage.getItem(draftStorageKey) ?? "").document).toEqual(
       document("flushed"),
     );
-    controller.schedule({ document: document("unsaved"), preferences });
+    controller.schedule(() => ({ document: document("unsaved"), preferences }));
     controller.dispose();
     await vi.advanceTimersByTimeAsync(50);
     expect(onSaved).toHaveBeenCalledOnce();
