@@ -48,7 +48,15 @@ function findMatchingBracket(value: string, start: number, open: string, close: 
 
 function appendNodes(content: JSONContent[], nodes: JSONContent[], mark?: InlineMark) {
   for (const node of nodes) {
-    const marks = mark ? [mark, ...(node.marks ?? [])] : node.marks;
+    let marks = node.marks;
+    if (mark) {
+      if (!marks?.some((existing) => existing.type === "code")) {
+        marks = [mark, ...(marks ?? [])];
+      } else if (mark.type === "link") {
+        // The editor's code mark excludes other marks. Keep the link usable.
+        marks = [mark];
+      }
+    }
     if (node.type === "hardBreak") {
       content.push(marks?.length ? { ...node, marks } : node);
       continue;

@@ -24,6 +24,33 @@ const preferences: DraftPreferences = {
   structure: "dcTable",
 };
 
+it("accepts inline code nested in emphasis and keeps links with code labels usable", () => {
+  const markdown = "**Use `first()` now.** Also [`second()`](<https://example.com/api>).";
+  const document = prepareMarkdownImportDocument(
+    schema,
+    parseMarkdownToDocument(markdown),
+    preferences,
+    markdown,
+  );
+  expect(document.content?.[0].content).toEqual([
+    { type: "text", text: "Use ", marks: [{ type: "bold" }] },
+    { type: "text", text: "first()", marks: [{ type: "code" }] },
+    { type: "text", text: " now.", marks: [{ type: "bold" }] },
+    { type: "text", text: " Also " },
+    {
+      type: "text",
+      text: "second()",
+      marks: [
+        expect.objectContaining({
+          type: "link",
+          attrs: expect.objectContaining({ href: "https://example.com/api" }),
+        }),
+      ],
+    },
+    { type: "text", text: "." },
+  ]);
+});
+
 it("rejects the reported many-paragraph Markdown without modifying the parsed document", () => {
   const markdown = Array.from({ length: 10_001 }, (_, index) => `문단 ${index}`).join("\n\n");
   const document = parseMarkdownToDocument(markdown);
