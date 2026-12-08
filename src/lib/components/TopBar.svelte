@@ -153,8 +153,7 @@
             title="실행 취소"
             aria-label="실행 취소"
             disabled={!workspace.canUndo()}
-            onclick={() =>
-                workspace.runEditorCommand((current) => readingMode ? current.chain().undo().run() : current.chain().focus().undo().run())}
+            onclick={() => workspace.runHistoryCommand("undo", !readingMode)}
         >
             <Undo2 size={17} />
         </button>
@@ -164,8 +163,7 @@
             title="다시 실행"
             aria-label="다시 실행"
             disabled={!workspace.canRedo()}
-            onclick={() =>
-                workspace.runEditorCommand((current) => readingMode ? current.chain().redo().run() : current.chain().focus().redo().run())}
+            onclick={() => workspace.runHistoryCommand("redo", !readingMode)}
         >
             <Redo2 size={17} />
         </button>

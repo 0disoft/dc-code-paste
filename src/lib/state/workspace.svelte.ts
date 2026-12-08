@@ -4523,6 +4523,7 @@ export function createWorkspaceState() {
     isActive,
     canUndo,
     canRedo,
+    runHistoryCommand: editorCommands.runHistoryCommand,
     isCalloutActive,
     runEditorCommand,
     blockLabelPlaceholder,

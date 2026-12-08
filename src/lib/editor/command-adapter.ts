@@ -125,6 +125,23 @@ export function createEditorCommandAdapter(options: {
     options.onCommand(editor);
   }
 
+  function focusEditorSelection(current: Editor) {
+    // Focus and sync the DOM selection together so WebKit cannot report a
+    // different caret in between.
+    current.view.focus();
+    current.commands.scrollIntoView();
+  }
+
+  function runHistoryCommand(action: "undo" | "redo", focusEditor = true) {
+    run((current) => {
+      // Focusing can append the trailing paragraph. Apply history before focus
+      // so that change cannot invalidate the history transaction.
+      const applied = current.commands[action]();
+      if (applied && focusEditor) focusEditorSelection(current);
+      return applied;
+    });
+  }
+
   function selectedText() {
     const editor = options.getEditor();
     if (!editor || editor.state.selection.empty) return "";
@@ -418,12 +435,7 @@ export function createEditorCommandAdapter(options: {
         if (!chain.run()) return false;
       }
 
-      if (focusEditor) {
-        // Commit before blurring the input, then focus and sync the DOM selection
-        // together so WebKit cannot report a different caret in between.
-        current.view.focus();
-        current.commands.scrollIntoView();
-      }
+      if (focusEditor) focusEditorSelection(current);
       return true;
     });
   }
@@ -465,6 +477,7 @@ export function createEditorCommandAdapter(options: {
 
   return {
     run,
+    runHistoryCommand,
     selectedText,
     applyCodeBlock,
     applyLinkBox,

@@ -10,11 +10,11 @@
 
 <div class="mobile-editing-bar" aria-label="모바일 편집 도구">
     <button type="button" class="ui-btn" aria-label="실행 취소" disabled={!workspace.canUndo()}
-        onclick={() => workspace.runEditorCommand((current) => current.chain().focus().undo().run())}>
+        onclick={() => workspace.runHistoryCommand("undo")}>
         <Undo2 size={16} aria-hidden="true" /> 취소
     </button>
     <button type="button" class="ui-btn" aria-label="다시 실행" disabled={!workspace.canRedo()}
-        onclick={() => workspace.runEditorCommand((current) => current.chain().focus().redo().run())}>
+        onclick={() => workspace.runHistoryCommand("redo")}>
         <Redo2 size={16} aria-hidden="true" /> 다시
     </button>
     <span role="status" title={status}>{status}</span>
