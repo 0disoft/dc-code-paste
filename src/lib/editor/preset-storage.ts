@@ -89,17 +89,17 @@ export function createPresetSnapshot(
   };
 }
 
-export function parsePresetSnapshots(value: string): PresetSnapshot[] {
+function decodePresetSnapshots(value: string): PresetSnapshot[] | undefined {
   let parsed: unknown;
 
   try {
     parsed = JSON.parse(value);
   } catch {
-    return [];
+    return undefined;
   }
 
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.presets)) {
-    return [];
+    return undefined;
   }
 
   return parsed.presets
@@ -108,13 +108,21 @@ export function parsePresetSnapshots(value: string): PresetSnapshot[] {
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
-export function readPresetSnapshots(storage: PresetStorage): PresetSnapshot[] {
+export function parsePresetSnapshots(value: string): PresetSnapshot[] {
+  return decodePresetSnapshots(value) ?? [];
+}
+
+export function readPresetSnapshotsForUpdate(storage: PresetStorage): PresetSnapshot[] | undefined {
   try {
     const stored = storage.getItem(presetStorageKey);
-    return stored ? parsePresetSnapshots(stored) : [];
+    return stored === null ? [] : decodePresetSnapshots(stored);
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+export function readPresetSnapshots(storage: PresetStorage): PresetSnapshot[] {
+  return readPresetSnapshotsForUpdate(storage) ?? [];
 }
 
 export function writePresetSnapshots(
@@ -124,7 +132,9 @@ export function writePresetSnapshots(
   try {
     // Keep legacy over-limit collections editable without admitting new entries.
     if (presets.length > maxPresetCount) {
-      const currentIds = new Set(readPresetSnapshots(storage).map((preset) => preset.id));
+      const current = readPresetSnapshotsForUpdate(storage);
+      if (!current) return false;
+      const currentIds = new Set(current.map((preset) => preset.id));
       if (presets.some((preset) => !currentIds.has(preset.id))) return false;
     }
     const raw = JSON.stringify({ version: 1, presets });
@@ -141,7 +151,8 @@ export function renamePresetSnapshot(
   id: string,
   name: string,
 ): { snapshots: PresetSnapshot[]; saved: boolean } {
-  const current = readPresetSnapshots(storage);
+  const current = readPresetSnapshotsForUpdate(storage);
+  if (!current) return { snapshots: [], saved: false };
   const nextName = normalizePresetName(name);
   const nextPresets = current.map((preset) =>
     preset.id === id ? { ...preset, name: nextName } : preset,
@@ -156,7 +167,8 @@ export function deletePresetSnapshot(
   storage: PresetStorage,
   id: string,
 ): { snapshots: PresetSnapshot[]; saved: boolean } {
-  const current = readPresetSnapshots(storage);
+  const current = readPresetSnapshotsForUpdate(storage);
+  if (!current) return { snapshots: [], saved: false };
   const nextPresets = current.filter((preset) => preset.id !== id);
   return writePresetSnapshots(storage, nextPresets)
     ? { snapshots: nextPresets, saved: true }

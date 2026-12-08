@@ -4,6 +4,7 @@ import {
   deletePresetSnapshot,
   maxPresetCount,
   readPresetSnapshots,
+  readPresetSnapshotsForUpdate,
   renamePresetSnapshot,
   writePresetSnapshots,
   type PresetSnapshot,
@@ -49,7 +50,11 @@ export function createPresetController(options: PresetOptions) {
       return false;
     }
 
-    const stored = readPresetSnapshots(storage);
+    const stored = readPresetSnapshotsForUpdate(storage);
+    if (!stored) {
+      setState("error");
+      return false;
+    }
     if (stored.length >= maxPresetCount) {
       options.setPresets(stored);
       setState("full");

@@ -151,6 +151,47 @@ describe("preset controller", () => {
     controller.dispose();
   });
 
+  it("leaves the saved list intact when a read fails but storage would accept writes", () => {
+    const storage = new MemoryStorage();
+    const states: string[] = [];
+    let presets: PresetSnapshot[] = [];
+    const controller = createPresetController({
+      getStorage: () => storage,
+      getName: () => "예시",
+      getCurrent: () => ({ document: sampleDocument, preferences }),
+      cloneDocument: structuredClone,
+      clonePreferences: structuredClone,
+      checkpointBeforeReplacement: () => true,
+      applySnapshot: () => {},
+      setPresets: (value) => (presets = value),
+      setState: (value) => states.push(value),
+      clearName: () => {},
+    });
+    expect(controller.save()).toBe(true);
+    const original = storage.getItem(presetStorageKey);
+    const id = presets[0]!.id;
+    const read = vi.spyOn(storage, "getItem");
+    const write = vi.spyOn(storage, "setItem");
+
+    for (const update of [
+      controller.save,
+      () => controller.rename(id, "새 이름"),
+      () => controller.remove(id),
+    ]) {
+      read.mockImplementationOnce(() => {
+        throw new Error("Read unavailable");
+      });
+      expect(update()).toBe(false);
+      expect(states.at(-1)).toBe("error");
+      expect(storage.getItem(presetStorageKey)).toBe(original);
+      expect(presets[0]?.id).toBe(id);
+    }
+    expect(write).not.toHaveBeenCalled();
+    expect(controller.save()).toBe(true);
+    expect(presets.map((preset) => preset.id)).toContain(id);
+    controller.dispose();
+  });
+
   it("cancels saved feedback when cleared or disposed", () => {
     const states: string[] = [];
     const controller = createPresetController({
