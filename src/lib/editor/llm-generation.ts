@@ -228,17 +228,27 @@ export function providerDefinition(providerId: LlmProviderId) {
 export function normalizeGeneratedMarkdown(value: string) {
   const trimmed = value.trim();
   const lines = trimmed.split(/\r?\n/);
-  const opening = /^(`{3,}|~{3,})[ \t]*(?:markdown|md)?[ \t]*$/i.exec(lines[0] ?? "")?.[1];
-  if (!opening) return trimmed;
+  const wrapper = /^(`{3,}|~{3,})[ \t]*(markdown|md)?[ \t]*$/i.exec(lines[0] ?? "");
+  if (!wrapper) return trimmed;
 
-  // Strip a wrapper only when its matching fence contains the entire response.
-  const end = lines.findIndex((line, index) => {
-    const fence = line.trim();
-    return (
-      index > 0 && fence.length >= opening.length && [...fence].every((char) => char === opening[0])
-    );
-  });
-  return end === lines.length - 1 ? lines.slice(1, end).join("\n").trim() : trimmed;
+  const [, outer, label] = wrapper;
+  let nestedLength = 0;
+  for (let index = 1; index < lines.length; index += 1) {
+    const match = /^(`{3,}|~{3,})(.*)$/.exec(lines[index].trim());
+    if (!match || match[1][0] !== outer[0] || match[1].length < outer.length) continue;
+    const [, marker, info] = match;
+
+    // Models sometimes put an annotated code fence inside a Markdown wrapper
+    // without making the outer delimiter longer than the inner one.
+    if (nestedLength) {
+      if (!info && marker.length >= nestedLength) nestedLength = 0;
+    } else if (info) {
+      if (label) nestedLength = marker.length;
+    } else {
+      return index === lines.length - 1 ? lines.slice(1, index).join("\n").trim() : trimmed;
+    }
+  }
+  return trimmed;
 }
 
 export function buildLlmAuthoringMessages(authoringPrompt: string, userPrompt: string) {

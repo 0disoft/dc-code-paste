@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { reviewMarkdownImport } from "#lib/editor/markdown-import.ts";
 import {
   autocompleteLlmModelOptions,
   buildLlmAuthoringMessages,
@@ -42,6 +43,34 @@ describe("llm-generation", () => {
     expect(normalizeGeneratedMarkdown("~~~ markdown\r\n# 제목\r\n~~~")).toBe("# 제목");
     const article = "```markdown\n# 예제\n```\n\n본문\n\n```go\nfunc main() {}\n```";
     expect(normalizeGeneratedMarkdown(article)).toBe(article);
+  });
+
+  it("keeps headings, code blocks, and trailing paragraphs in a generated Markdown wrapper", async () => {
+    const markdown = "# 초안\n\n```fairyc\nret 1;\n```\n\n```browniec\nret 2;\n```\n\n마무리";
+    const { markdown: actual } = await requestLlmMarkdown(
+      {
+        provider: "openrouter",
+        apiKey: "mock",
+        model: "mock",
+        userPrompt: "글 작성",
+        authoringPrompt: "가이드",
+      },
+      async () =>
+        jsonResponse({
+          choices: [
+            { finish_reason: "stop", message: { content: "```markdown\n" + markdown + "\n```" } },
+          ],
+        }),
+    );
+    expect(actual).toBe(markdown);
+    const reviewed = reviewMarkdownImport(actual);
+    expect(reviewed.diagnostics).toEqual([]);
+    expect(reviewed.document.content?.map((node) => node.type)).toEqual([
+      "heading",
+      "codeBlock",
+      "codeBlock",
+      "paragraph",
+    ]);
   });
 
   it("keeps built-in provider model suggestions current", () => {
