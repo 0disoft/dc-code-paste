@@ -76,6 +76,8 @@
         </div>
     {:else if workspace.editorMountState === "loading"}
         <p class="canvas-notice" role="status">편집기 여는 중</p>
+    {:else if workspace.editorTransferTooLarge}
+        <p class="canvas-notice is-error" role="alert">편집기로 가져올 수 있는 크기는 본문 20만 자, HTML 150만 자까지입니다.</p>
     {/if}
 
     <div class="canvas-scroll">

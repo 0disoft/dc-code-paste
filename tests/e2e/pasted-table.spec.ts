@@ -1,6 +1,57 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
+test("blocks oversized clipboard HTML and dropped text before changing the editor", async ({
+  page,
+}) => {
+  await page.goto("./");
+  const editor = page.locator(".article-editor");
+  await expect(editor).toContainText("DC-CODE-PASTE");
+  const original = await editor.innerText();
+  const alert = page.getByRole("alert").filter({ hasText: "편집기로 가져올 수 있는 크기" });
+
+  for (const [type, mime, length] of [
+    ["paste", "text/html", 1_500_001],
+    ["drop", "text/plain", 200_001],
+  ] as const) {
+    const blocked = await editor.evaluate(
+      (element, { type, mime, length }) => {
+        const data = new DataTransfer();
+        data.setData(mime, "가".repeat(length));
+        const rect = element.getBoundingClientRect();
+        const event =
+          type === "paste"
+            ? new ClipboardEvent(type, { bubbles: true, cancelable: true })
+            : new DragEvent(type, {
+                dataTransfer: data,
+                bubbles: true,
+                cancelable: true,
+                clientX: rect.left + 10,
+                clientY: rect.top + 10,
+              });
+        // Firefox drops the DataTransfer supplied to a synthetic ClipboardEvent.
+        if (type === "paste") Object.defineProperty(event, "clipboardData", { value: data });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      { type, mime, length },
+    );
+    expect(blocked).toBe(true);
+    await expect(alert).toBeVisible();
+    expect(await editor.innerText()).toBe(original);
+  }
+
+  await editor.evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "일반 붙여넣기");
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: data });
+    element.dispatchEvent(event);
+  });
+  await expect(editor).toContainText("일반 붙여넣기");
+  await expect(alert).toHaveCount(0);
+});
+
 test("keeps exported layout wrappers out of pasted data tables", async ({ page }) => {
   await page.goto("./");
   const editor = page.locator(".article-editor");

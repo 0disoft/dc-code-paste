@@ -410,6 +410,7 @@ export function createWorkspaceState() {
   let isRendering = $state(false);
   let previewError = $state("");
   let editorMountState = $state<"idle" | "loading" | "ready" | "error">("idle");
+  let editorTransferTooLarge = $state(false);
   let retryEditorMount: (() => Promise<void>) | undefined;
 
   let previewMode = $state<"rendered" | "source">("rendered");
@@ -1008,6 +1009,7 @@ export function createWorkspaceState() {
     const next = current.schema.nodeFromJSON(source.document);
     next.check();
     current.view.updateState(EditorState.create({ doc: next, plugins: current.state.plugins }));
+    editorTransferTooLarge = false;
     activeDraftId = view.entry.id;
     applyDraftPreferences(source.preferences);
     markdownDraft = source.markdownDraft ?? "";
@@ -3317,6 +3319,17 @@ export function createWorkspaceState() {
     activeToolPanel = activeToolPanel === panel ? null : panel;
   }
 
+  function guardEditorTransfer(event: Event, data: DataTransfer | null) {
+    editorTransferTooLarge =
+      data !== null &&
+      (data.getData("text/html").length > 1_500_000 ||
+        (data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list"))
+          .length > 200_000);
+    if (!editorTransferTooLarge) return false;
+    event.preventDefault();
+    return true;
+  }
+
   onDestroy(() => {
     copyTasks.dispose();
     copyFeedback.dispose();
@@ -3522,6 +3535,8 @@ export function createWorkspaceState() {
             spellcheck: "false",
           },
           handleDOMEvents: {
+            paste: (_view, event) => guardEditorTransfer(event, event.clipboardData),
+            drop: (view, event) => !view.dragging && guardEditorTransfer(event, event.dataTransfer),
             contextmenu: (view, event) => {
               if (!(event instanceof MouseEvent)) {
                 return false;
@@ -3575,6 +3590,7 @@ export function createWorkspaceState() {
           }
         },
         onUpdate: ({ editor: current }) => {
+          editorTransferTooLarge = false;
           refreshEditorState(current);
         },
         onTransaction: ({ editor: current, transaction, appendedTransactions }) => {
@@ -4106,6 +4122,9 @@ export function createWorkspaceState() {
     },
     get editorMountState() {
       return editorMountState;
+    },
+    get editorTransferTooLarge() {
+      return editorTransferTooLarge;
     },
     get previewMode() {
       return previewMode;
