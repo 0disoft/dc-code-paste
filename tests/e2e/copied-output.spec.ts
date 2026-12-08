@@ -161,6 +161,41 @@ test("keeps a successful copy usable when storage is full", async ({ page }) => 
   expect(await readWorkspaceRaw(page, "copies")).toBeNull();
 });
 
+test("keeps the tab's successful copy when only draft storage recovers", async ({ page }) => {
+  await captureClipboard(page);
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    const put = IDBObjectStore.prototype.put;
+    IDBFactory.prototype.open = function (name: string, version?: number) {
+      if (name === "dc-code-paste:workspace" && !sessionStorage.getItem("allow-draft-storage"))
+        throw new DOMException("Storage unavailable", "UnknownError");
+      return open.call(this, name, version);
+    };
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "copies") throw new DOMException("Copy storage full", "QuotaExceededError");
+      return put.call(this, value, key);
+    };
+  });
+  await page.goto("./");
+  await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
+  const retry = page.getByRole("button", { name: "다시 저장", exact: true });
+  await expect(retry).toBeVisible();
+  await page.locator('[data-copy-trigger="preview"]').click();
+  await expect(page.locator('[data-copy-trigger="preview"]')).toHaveText("복사됨");
+  const copied = await page.evaluate(() => (window as CapturedClipboard).copiedHtml);
+  expect(copied).not.toBe("");
+
+  await page.evaluate(() => sessionStorage.setItem("allow-draft-storage", "yes"));
+  await retry.click();
+  await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
+  await expect(retry).toHaveCount(0);
+  const dialog = await openOutput(page);
+  await expect(dialog).toContainText("이번 결과는 이 탭에서만 볼 수 있습니다.");
+  await dialog.locator("summary").click();
+  await expect(dialog.getByLabel("복사 당시 HTML 원문", { exact: true })).toHaveValue(copied);
+  expect(await readWorkspaceRaw(page, "copies")).toBeNull();
+});
+
 test("replays a source copy as the exact plain HTML instead of formatted content", async ({
   page,
 }) => {

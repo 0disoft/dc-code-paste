@@ -1832,14 +1832,16 @@ export function createWorkspaceState() {
       if (current.isDestroyed || draftRepository !== repository) return;
       if (newDraft) announceDraftChange(view.entry.id, "draft");
       const copy = lastCopiedOutput;
+      let unpersistedCopy: CopiedOutput | undefined;
       if (copy && !view.copiedOutput) {
         try {
           await repository.writeCopy(view.entry.id, copy);
           view.copiedOutput = copy;
         } catch {
-          /* Draft storage and copy storage can fail independently. */
+          unpersistedCopy = lastCopiedOutput;
         }
       }
+      if (current.isDestroyed || draftRepository !== repository) return;
       const stillEditing = draftFingerprint(currentDraftData()) !== draftFingerprint(latest);
       if (stillEditing) {
         activeDraftId = view.entry.id;
@@ -1847,6 +1849,10 @@ export function createWorkspaceState() {
         draftHistoryController.initialize(view.history);
       } else {
         installDraft(view, current);
+      }
+      if (unpersistedCopy) {
+        lastCopiedOutput = unpersistedCopy;
+        copiedOutputPersisted = false;
       }
       canPersistDraft = true;
       storageLoadError = "";
