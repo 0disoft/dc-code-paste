@@ -343,3 +343,57 @@ test("keeps the exit journal when reading the recovered draft aborts its transac
   expect((await readActiveDraft(page))?.markdownDraft).toBe(markdownDraft);
   expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
 });
+
+test("does not save a recovered draft twice when exit journal cleanup fails", async ({ page }) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await replaceWithMarkdown(page, "# 복구 전 저장본");
+  await expect
+    .poll(async () => JSON.stringify(await readActiveDraft(page)))
+    .toContain("복구 전 저장본");
+  const persisted = await readActiveDraft(page);
+  const { revision } = (await readWorkspaceRecord(page, "drafts", "initial")) as {
+    revision: number;
+  };
+  const historyBefore = await readDraftHistory(page);
+  const recoveryId = "replay-after-cleanup-failure";
+  const journalKey = `dc-code-paste:pending-exit:${recoveryId}`;
+  const markdownDraft = "# 저장한 종료 초안";
+  await page.addInitScript((key) => {
+    const removeItem = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (candidate) {
+      if (candidate === key && !sessionStorage.getItem("allow-exit-cleanup")) {
+        throw new DOMException("Journal cleanup unavailable", "SecurityError");
+      }
+      return removeItem.call(this, candidate);
+    };
+  }, journalKey);
+  await page.evaluate(
+    ({ journalKey, revision, recoveryId, pending }) => {
+      localStorage.setItem(
+        journalKey,
+        JSON.stringify({ id: "initial", revision, recoveryId, snapshot: pending }),
+      );
+    },
+    { journalKey, revision, recoveryId, pending: { ...persisted, markdownDraft } },
+  );
+
+  await page.reload();
+  await ready(page);
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(markdownDraft);
+  expect(await readWorkspaceRecord(page, "drafts", "initial")).toMatchObject({
+    revision: revision + 1,
+  });
+  expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).not.toBeNull();
+
+  await page.evaluate(() => sessionStorage.setItem("allow-exit-cleanup", "yes"));
+  await page.reload();
+  await ready(page);
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(markdownDraft);
+  expect(await readWorkspaceRecord(page, "drafts", "initial")).toMatchObject({
+    revision: revision + 1,
+  });
+  expect(await readDraftHistory(page)).toEqual(historyBefore);
+  expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
+});
