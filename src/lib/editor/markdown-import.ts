@@ -10,6 +10,7 @@ import { createComparisonBlockFromText } from "#lib/editor/comparison-block.ts";
 import { normalizeCtaGroupLayout, type CtaGroupLayout } from "#lib/editor/cta-group.ts";
 import { createHeroBlockFromText } from "#lib/editor/hero-block.ts";
 import { normalizeEditableLinkHref } from "#lib/editor/link.ts";
+import { readCodeFenceMetadata } from "#lib/editor/markdown-code-metadata.ts";
 import { createReferenceListFromText } from "#lib/editor/reference-list.ts";
 import { createSummaryBoxFromText } from "#lib/editor/summary-box.ts";
 import {
@@ -28,11 +29,7 @@ import {
   resolveMarkdownLanguage,
   type DcLanguageId,
 } from "#lib/highlighter/catalog.ts";
-import { normalizeCodeFilename } from "#lib/highlighter/code-block-metadata.ts";
-import {
-  highlightedLineIndexes,
-  normalizeHighlightLines,
-} from "#lib/highlighter/highlight-lines.ts";
+import { highlightedLineIndexes } from "#lib/highlighter/highlight-lines.ts";
 
 type ListMarker = {
   indent: number;
@@ -95,31 +92,6 @@ const customBlockStartPattern = /^(:{3,})\s*([a-zA-Z가-힣_-]+)(?:\s+(.+))?\s*$
 
 export { parseMarkdownInline } from "#lib/editor/markdown-inline.ts";
 
-function parseFenceHighlightLines(value: string | undefined): string {
-  if (!value) {
-    return "";
-  }
-
-  const braced = /\{([^}]+)}/.exec(value);
-  if (braced) {
-    return normalizeHighlightLines(braced[1]);
-  }
-
-  const assigned = /(?:^|\s)(?:highlight|highlights|hl|lines)=([0-9,\s-]+)/i.exec(value);
-  return assigned ? normalizeHighlightLines(assigned[1]) : "";
-}
-
-function parseFenceLineRange(value: string | undefined, names: string[]): string {
-  if (!value) {
-    return "";
-  }
-
-  const namePattern = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const assigned = new RegExp(`(?:^|\\s)(?:${namePattern})=([0-9,\\s-]+)`, "i").exec(value);
-
-  return assigned ? normalizeHighlightLines(assigned[1]) : "";
-}
-
 function isDecorativeCodeHighlightLine(line: string): boolean {
   const trimmed = line.trim();
 
@@ -157,49 +129,6 @@ export function sanitizeCodeHighlightLines(value: string, codeLines: readonly st
     .sort((left, right) => left - right);
 
   return compactCodeLineNumbers(lineNumbers);
-}
-
-function parseFenceMetadata(value = "") {
-  // The export form preserves intentional line selections and quoted filenames.
-  const exact = /(?:^|\s)highlight-exact=([0-9,-]+)(?=\s|$)/i;
-  const exported = /(?:^|\s)filename-json="((?:\\.|[^"\\])*)"(?=\s|$)/i.exec(value);
-  if (exported) {
-    const info = value.replace(exported[0], " ");
-    return {
-      filename: normalizeCodeFilename(exported[1].replace(/\\(["\\])/g, "$1")),
-      info,
-      exactHighlights: exact.exec(info)?.[1],
-    };
-  }
-
-  const quoted = /(?:^|\s)(?:filename|file|title)="([^"]+)"/i.exec(value);
-  const assigned = /(?:^|\s)(?:filename|file|title)=([^\s{}]+)/i.exec(value);
-  const filename = quoted ?? assigned;
-  if (filename) {
-    const info = value.replace(filename[0], " ");
-    return {
-      filename: normalizeCodeFilename(filename[1]),
-      info,
-      exactHighlights: exact.exec(info)?.[1],
-    };
-  }
-
-  const bare = value
-    .replace(/\{[^}]+}/g, "")
-    .replace(/(?:^|\s)(?:highlight|highlights|hl|lines)=[0-9,\s-]+/gi, "")
-    .replace(exact, "")
-    .replace(/(?:^|\s)(?:add|adds|added|addition|additionLines|plus)=[0-9,\s-]+/gi, "")
-    .replace(
-      /(?:^|\s)(?:delete|deletes|deleted|deletion|deletionLines|remove|removed|minus)=[0-9,\s-]+/gi,
-      "",
-    )
-    .trim();
-
-  return {
-    filename: /^[\w@./\\ -]+\.[\w-]+$/.test(bare) ? normalizeCodeFilename(bare) : "",
-    info: value,
-    exactHighlights: exact.exec(value)?.[1],
-  };
 }
 
 function paragraphNode(text: string): JSONContent {
@@ -886,29 +815,13 @@ function parseDocument(
           opening,
           `알 수 없는 코드 언어 ‘${fence.language}’. 기본 언어 ${language}로 가져옵니다.`,
         );
-      const { filename, info, exactHighlights } = parseFenceMetadata(fence.info);
-      const parsedHighlightLines =
-        exactHighlights === undefined
-          ? parseFenceHighlightLines(info)
-          : normalizeHighlightLines(exactHighlights);
-      const additionLines = parseFenceLineRange(info, [
-        "add",
-        "adds",
-        "added",
-        "addition",
-        "additionLines",
-        "plus",
-      ]);
-      const deletionLines = parseFenceLineRange(info, [
-        "delete",
-        "deletes",
-        "deleted",
-        "deletion",
-        "deletionLines",
-        "remove",
-        "removed",
-        "minus",
-      ]);
+      const {
+        filename,
+        hasExactHighlights,
+        highlightLines: parsedHighlightLines,
+        additionLines,
+        deletionLines,
+      } = readCodeFenceMetadata(fence.info);
       index += 1;
 
       while (index < lines.length && !isCodeFenceClose(lines[index] ?? "", fence)) {
@@ -923,7 +836,7 @@ function parseDocument(
       }
 
       const highlightLines =
-        options.sanitizeCodeHighlightLines && exactHighlights === undefined
+        options.sanitizeCodeHighlightLines && !hasExactHighlights
           ? sanitizeCodeHighlightLines(parsedHighlightLines, codeLines)
           : parsedHighlightLines;
       const attrs: Record<string, string> = { language };

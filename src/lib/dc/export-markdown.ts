@@ -3,6 +3,7 @@ import { calloutKindFromNodeName, defaultCalloutLabel } from "#lib/editor/callou
 import { defaultCalloutToneColor } from "#lib/editor/callout-palette.ts";
 import { normalizeCtaGroupLayout } from "#lib/editor/cta-group.ts";
 import { normalizeEditableLinkHref } from "#lib/editor/link.ts";
+import { formatCodeFenceMetadata } from "#lib/editor/markdown-code-metadata.ts";
 import {
   privateDocumentAttributes,
   privateNodeAttributes,
@@ -14,8 +15,6 @@ import {
 } from "#lib/editor/sentence-source-format.ts";
 import { defaultSummaryBoxLabel } from "#lib/editor/summary-box.ts";
 import { defaultLanguage, isSupportedLanguage } from "#lib/highlighter/catalog.ts";
-import { normalizeCodeFilename } from "#lib/highlighter/code-block-metadata.ts";
-import { normalizeHighlightLines } from "#lib/highlighter/highlight-lines.ts";
 
 export type MarkdownExportLoss =
   | "appearance"
@@ -146,15 +145,10 @@ function blockBody(nodes: JSONContent[], losses: Losses): string {
     .join("\n\n");
 }
 
-function lineRange(key: string, value: unknown): string {
-  const normalized = normalizeHighlightLines(value);
-  return normalized ? `${key}=${normalized}` : "";
-}
-
 function codeBlock(node: JSONContent): string {
   const code = rawText(node);
   const attrs = node.attrs;
-  const filename = normalizeCodeFilename(attrs?.filename);
+  const { filename, info } = formatCodeFenceMetadata(attrs);
   const markerChar = filename.includes("`") ? "~" : "`";
   let length = 3;
   for (const line of code.split("\n")) {
@@ -164,16 +158,8 @@ function codeBlock(node: JSONContent): string {
   }
   const fence = markerChar.repeat(length);
   const language = string(attrs?.language);
-  const info = [
-    isSupportedLanguage(language) ? language : defaultLanguage,
-    filename && `filename-json=${JSON.stringify(filename)}`,
-    lineRange("highlight-exact", attrs?.highlightLines),
-    lineRange("add", attrs?.additionLines),
-    lineRange("delete", attrs?.deletionLines),
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return `${fence}${info}\n${code ? `${code}\n` : ""}${fence}`;
+  const languageId = isSupportedLanguage(language) ? language : defaultLanguage;
+  return `${fence}${languageId}${info ? ` ${info}` : ""}\n${code ? `${code}\n` : ""}${fence}`;
 }
 
 function directive(name: string, body: string): string {
