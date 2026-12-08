@@ -1,11 +1,12 @@
 import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
+import { openReadyEditor } from "../fixtures/editor-browser";
 import { expect, test } from "@playwright/test";
 
 test("keeps the saved document unchanged when adjusting settings before editing", async ({
   page,
 }) => {
-  await page.goto("./");
-  await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
+  const editor = await openReadyEditor(page);
+  await expect(editor).toContainText("DC-CODE-PASTE");
   await expect.poll(() => readWorkspaceRaw(page, "content")).not.toBeNull();
   const original = (await readActiveDraft(page))!.document;
   await page.getByRole("tab", { name: "전체 글", exact: true }).click();
@@ -16,7 +17,6 @@ test("keeps the saved document unchanged when adjusting settings before editing"
     .poll(async () => (await readActiveDraft(page))!.preferences.documentTheme)
     .toBe("darkEditorial");
   expect((await readActiveDraft(page))!.document).toEqual(original);
-  const editor = page.locator(".article-editor");
   await editor.press("Control+End");
   await expect(editor.locator(":scope > *")).toHaveCount(original.content!.length + 1);
   const lastBlock = editor.locator(":scope > :last-child");
@@ -32,8 +32,7 @@ for (const mobile of [false, true]) {
     page,
   }) => {
     if (mobile) await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("./");
-    const editor = page.locator(".article-editor");
+    const editor = await openReadyEditor(page);
     await expect(editor).toContainText("DC-CODE-PASTE");
     const original = await editor.textContent();
     const undo = page.getByRole("button", { name: "실행 취소", exact: true });
@@ -86,8 +85,7 @@ for (const mobile of [false, true]) {
 }
 
 test("undoes global code display settings without changing the code", async ({ page }) => {
-  await page.goto("./");
-  const editor = page.locator(".article-editor");
+  const editor = await openReadyEditor(page);
   await expect(editor).toContainText("DC-CODE-PASTE");
   await editor.locator("pre").first().click();
   const code = await editor.locator("pre").first().innerText();
