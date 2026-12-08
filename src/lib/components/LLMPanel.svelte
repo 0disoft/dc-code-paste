@@ -376,6 +376,7 @@
     }
 
     .llm-model-row {
+        position: relative;
         display: flex;
         align-items: center;
         gap: 7px;
@@ -383,7 +384,6 @@
     }
 
     .llm-model-combobox {
-        position: relative;
         flex: 1 1 auto;
         min-width: 0;
     }
@@ -406,6 +406,7 @@
 
     .llm-model-suggestions button {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 2px;
         width: 100%;
         min-height: 36px;
@@ -427,10 +428,7 @@
 
     .llm-model-suggestions span,
     .llm-model-suggestions small {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
     }
 
     .llm-model-suggestions small {

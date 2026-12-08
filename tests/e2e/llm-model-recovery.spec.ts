@@ -1,6 +1,46 @@
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
+  test(`shows long model names without clipping on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1400, height: 900 });
+    const id = "test/long-model-identifier-with-several-components-and-a-version-identifier";
+    const name = "Test Model with a Long Display Name and a Detailed Version Identifier";
+    await page.route("https://openrouter.ai/api/v1/models**", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ data: [{ id, name }] }),
+      }),
+    );
+    await page.goto("./");
+    await expect(page.locator(".editor-surface:not([inert]) .article-editor")).toBeVisible();
+    await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+    await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
+    const modelInput = page.getByRole("combobox", { name: "모델", exact: true });
+    await modelInput.fill("long-model");
+    const suggestions = page.getByRole("listbox", { name: "모델 추천" });
+    const option = suggestions.getByRole("option", { name: `${id} ${name}`, exact: true });
+    await expect(option).toBeVisible();
+
+    const panelBounds = (await page.getByRole("region", { name: "AI 글 작성" }).boundingBox())!;
+    const listBounds = (await suggestions.boundingBox())!;
+    const inputBounds = (await modelInput.boundingBox())!;
+    if (!mobile) expect(listBounds.width).toBeGreaterThan(inputBounds.width);
+    expect(listBounds.x).toBeGreaterThanOrEqual(panelBounds.x);
+    expect(listBounds.x + listBounds.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width);
+    for (const text of [id, name]) {
+      const label = option.getByText(text, { exact: true });
+      await expect(label).toHaveCSS("white-space", "normal");
+      expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+    }
+
+    await option.click();
+    await expect(modelInput).toHaveValue(id);
+  });
+
   test(`recovers a stalled model lookup without replacing writing on ${mobile ? "mobile" : "desktop"}`, async ({
     page,
   }) => {
