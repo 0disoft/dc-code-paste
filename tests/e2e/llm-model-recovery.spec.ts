@@ -55,6 +55,12 @@ for (const mobile of [false, true]) {
       await expect(
         page.getByText("모델 목록 요청 시간이 초과됐습니다. 다시 불러와 주세요.", { exact: true }),
       ).toBeVisible();
+      const modelInput = page.getByRole("combobox", { name: "모델", exact: true });
+      await modelInput.click();
+      await expect(
+        page.getByRole("option", { name: "openai/gpt-6.2-sol", exact: true }),
+      ).toBeVisible();
+      await modelInput.press("Escape");
       await expect(reload).toBeEnabled();
       await expect(editor).toHaveText(original!);
       await expect(page.getByRole("textbox", { name: "요청", exact: true })).toHaveValue(
@@ -99,6 +105,12 @@ for (const mobile of [false, true]) {
     let requests = 0;
     await page.route("https://openrouter.ai/api/v1/chat/completions", (route) => {
       requests += 1;
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({
+        model: "anthropic/claude-sonnet-5.5",
+        max_completion_tokens: 4500,
+      });
+      expect(body).not.toHaveProperty("temperature");
       return route.fulfill({
         status: requests === 1 ? 502 : 200,
         contentType: "application/json",
@@ -123,7 +135,10 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
     await page.getByLabel("API 키").fill("mock-key-not-real");
-    await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/model");
+    const model = page.getByRole("combobox", { name: "모델", exact: true });
+    await model.fill("sonnet 5.5");
+    await page.getByRole("option", { name: "anthropic/claude-sonnet-5.5", exact: true }).click();
+    await expect(model).toHaveValue("anthropic/claude-sonnet-5.5");
     const prompt = page.getByRole("textbox", { name: "요청", exact: true });
     await prompt.fill("KEEP_REQUEST_AFTER_FAILURE");
     const generate = page.getByRole("button", { name: "AI 글 생성하기", exact: true });
@@ -155,3 +170,44 @@ for (const mobile of [false, true]) {
     );
   });
 }
+
+test("uses the token limit field advertised by the OpenRouter catalog", async ({ page }) => {
+  await page.route("https://openrouter.ai/api/v1/models**", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          { id: "provider/scheduled", expiration_date: "2026-12-31" },
+          { id: "provider/new-model:batch" },
+          {
+            id: "provider/new-model",
+            supported_parameters: ["max_tokens", "max_completion_tokens"],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("https://openrouter.ai/api/v1/chat/completions", (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ model: "provider/new-model", max_completion_tokens: 4500 });
+    expect(body).not.toHaveProperty("max_tokens");
+    return route.fulfill({
+      json: {
+        choices: [
+          { finish_reason: "stop", message: { content: "~~~~markdown\n# CATALOG_REQUEST\n~~~~" } },
+        ],
+      },
+    });
+  });
+  await page.goto("./");
+  await expect(page.locator(".article-editor")).toBeVisible();
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
+  await page.getByLabel("API 키").fill("mock-key");
+  await page.getByRole("combobox", { name: "모델", exact: true }).click();
+  const list = page.getByRole("listbox", { name: "모델 추천", exact: true });
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await list.getByRole("option", { name: "provider/new-model", exact: true }).click();
+  await page.getByRole("textbox", { name: "요청", exact: true }).fill("모델로 글을 써줘");
+  await page.getByRole("button", { name: "AI 글 생성하기", exact: true }).click();
+  await expect(page.getByLabel("Markdown 원문")).toHaveValue("# CATALOG_REQUEST");
+});

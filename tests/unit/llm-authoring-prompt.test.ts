@@ -20,12 +20,13 @@ describe("llmAuthoringPrompt", () => {
     expect(llmAuthoringPrompt).toContain(
       "tip, warning, reference, emphasis, success, failure, experiment, conclusion, rebuttal",
     );
-    expect(llmAuthoringPrompt).toContain('```go {6} add=8 delete=9 title="basic_for.go"');
+    expect(llmAuthoringPrompt).toContain('```go {6} add=8 delete=9 filename="basic_for.go"');
     expect(llmAuthoringPrompt).not.toContain("{2,4-6} add=8 delete=3");
     expect(llmAuthoringPrompt).not.toContain('```cpp {2,5} add=3 delete=4 title="main.cpp"');
     expect(llmAuthoringPrompt).not.toContain("goroutine_basic.go");
     expect(llmAuthoringPrompt).not.toContain("Go 동시성 마스터하기");
     expect(llmAuthoringPrompt).toContain("HTML 변환 후 65,535자를 넘으면 실패할 수 있다");
+    expect(llmAuthoringPrompt).toContain("Fairy C는 fairyc, Brownie C는 browniec");
     expect(llmAuthoringPrompt).toContain("전체 Markdown은 가능하면 4,500자 이하");
     expect(llmAuthoringPrompt).toContain("콜아웃은 2~4개 이하");
     expect(llmAuthoringPrompt).toContain("코드블록은 3~4개 이하");
@@ -58,7 +59,7 @@ describe("llmAuthoringPrompt", () => {
     expect(llmAuthoringPrompt).toContain("빈 줄, 맨 끝의 닫는 괄호만 있는 줄");
     expect(llmAuthoringPrompt).toContain("{6-7,9-10}처럼 필요한 줄만 콤마로 나눠라");
     expect(llmAuthoringPrompt).toContain("확신이 없으면 {}, add=, delete=를 쓰지 마라");
-    expect(llmAuthoringPrompt).toContain('```julia {7-9} title="parametric_dispatch.jl"');
+    expect(llmAuthoringPrompt).toContain('```julia {7-9} filename="parametric_dispatch.jl"');
     expect(llmAuthoringPrompt).toContain('speak(::Animal) = "Unknown sound"');
     expect(llmAuthoringPrompt).toContain("Markdown 창에 그대로 붙여넣을 수 있어야 한다");
   });

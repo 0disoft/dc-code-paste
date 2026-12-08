@@ -162,14 +162,10 @@ export function createLlmModelController({
     query: string,
     topWeeklyOnly: boolean,
   ) {
-    const models =
-      provider === "openrouter" && remoteModels.length > 0
-        ? remoteModels
-        : providerModels.map((id) => ({ id, name: id }));
+    const hasRemoteModels = provider === "openrouter" && remoteModels.length > 0;
+    const models = hasRemoteModels ? remoteModels : providerModels.map((id) => ({ id, name: id }));
     const showInitialOptions =
-      query.trim().length === 0 &&
-      models.length > 0 &&
-      (provider !== "openrouter" || (topWeeklyOnly && remoteModels.length > 0));
+      query.trim().length === 0 && models.length > 0 && (!hasRemoteModels || topWeeklyOnly);
     return autocompleteLlmModelOptions(models, query, {
       limit:
         provider === "openrouter" && showInitialOptions

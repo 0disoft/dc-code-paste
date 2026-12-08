@@ -29,6 +29,8 @@ export const llmAuthoringPrompt = `dc-code-paste의 Markdown 창에 붙여넣을
 
 코드블록:
 - 코드블록은 언어, 파일명, 강조줄, 추가줄, 삭제줄을 필요한 만큼 붙인다.
+- 언어는 등록 ID를 써라. Fairy C는 fairyc, Brownie C는 browniec를 쓴다.
+- 파일명에 공백이 있으면 filename="내 파일.c"처럼 큰따옴표로 묶어라.
 - 강조줄은 {5-6}, 추가줄은 add=7, 삭제줄은 delete=8처럼 쓴다.
 - 강조줄, 추가줄, 삭제줄은 실제 코드에 존재하는 줄 번호에만 붙여라.
 - 코드블록 시작 줄 바로 다음 줄을 1번으로 세어라.
@@ -41,7 +43,7 @@ export const llmAuthoringPrompt = `dc-code-paste의 Markdown 창에 붙여넣을
 - 화면 폭에 맞추려고 코드 한 줄을 임의로 나누지 마라. 긴 코드 줄은 dc-code-paste가 가로 스크롤로 처리한다.
 - 예를 들어 아래처럼 빈 줄이 5번이면 speak 줄만 강조할 때는 {7-9}를 써라. {5-8}은 빈 줄부터 Cat까지라서 마지막 Animal 줄을 놓친다.
 
-\`\`\`julia {7-9} title="parametric_dispatch.jl"
+\`\`\`julia {7-9} filename="parametric_dispatch.jl"
 # 추상 타입 계층
 abstract type Animal end
 struct Dog <: Animal end
@@ -53,7 +55,7 @@ speak(::Cat) = "Meow!"
 speak(::Animal) = "Unknown sound"
 \`\`\`
 
-\`\`\`go {6} add=8 delete=9 title="basic_for.go"
+\`\`\`go {6} add=8 delete=9 filename="basic_for.go"
 package main
 
 import "fmt"

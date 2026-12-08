@@ -3304,6 +3304,8 @@ export function createWorkspaceState() {
       provider: llmProvider,
       apiKey: llmApiKey,
       model: llmModel,
+      openRouterMaxTokenField: openRouterModels.find((model) => model.id === llmModel.trim())
+        ?.maxTokenField,
       userPrompt: llmUserPrompt,
       authoringPrompt: llmAuthoringPrompt,
       siteUrl: "https://0disoft.github.io/dc-code-paste/",

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   autocompleteLlmModelOptions,
   buildLlmAuthoringMessages,
+  defaultModelForProvider,
   llmProviders,
   normalizeGeneratedMarkdown,
   openRouterMaxCompletionTokens,
@@ -35,101 +36,55 @@ describe("llm-generation", () => {
     expect(normalizeGeneratedMarkdown("```markdown\n# 제목\n본문\n```")).toBe("# 제목\n본문");
   });
 
+  it("unwraps longer and tilde fences and preserves standalone fenced examples", () => {
+    const body = "# 샘플\n\n```fairyc\nfn start() {}\n```";
+    expect(normalizeGeneratedMarkdown("````markdown\n" + body + "\n````")).toBe(body);
+    expect(normalizeGeneratedMarkdown("~~~ markdown\r\n# 제목\r\n~~~")).toBe("# 제목");
+    const article = "```markdown\n# 예제\n```\n\n본문\n\n```go\nfunc main() {}\n```";
+    expect(normalizeGeneratedMarkdown(article)).toBe(article);
+  });
+
   it("keeps built-in provider model suggestions current", () => {
-    expect(openCodeGoModelIds).toEqual([
-      "glm-5.2",
-      "glm-5.1",
-      "kimi-k2.7-code",
-      "kimi-k2.6",
-      "deepseek-v4-pro",
-      "deepseek-v4-flash",
-      "mimo-v2.5",
-      "mimo-v2.5-pro",
-      "minimax-m3",
-      "minimax-m2.7",
-      "minimax-m2.5",
-      "qwen3.7-max",
-      "qwen3.7-plus",
-      "qwen3.6-plus",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "opencode-go")?.models).toEqual(
-      openCodeGoModelIds,
-    );
-    expect(llmProviders.find((provider) => provider.id === "opencode-go")).toMatchObject({
-      supportsBrowserGeneration: false,
-      browserGenerationBlockedReason: "서버 프록시 필요",
-    });
-    expect(umansModelIds).toEqual([
-      "umans/umans-coder",
-      "umans/umans-kimi-k2.7",
-      "umans/umans-glm-5.2",
-      "umans/umans-flash",
-      "umans/umans-qwen3.6-35b-a3b",
-      "umans/umans-glm-5.1",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "umans")?.models).toEqual(umansModelIds);
+    expect(openCodeGoModelIds).toContain("qwen4-max");
+    expect(openCodeGoModelIds).not.toContain("minimax-m2.5");
+    expect(umansModelIds).toContain("umans/umans-kimi-k3.1-pro");
+    expect(umansModelIds).not.toContain("umans/umans-glm-5.1");
     expect(llmProviders.find((provider) => provider.id === "umans")).toMatchObject({
       requiresApiKey: false,
       supportsBrowserGeneration: false,
       browserGenerationBlockedReason: "서버 프록시 필요",
     });
-    expect(llmProviders.find((provider) => provider.id === "openai")?.models).toEqual([
-      "gpt-5.5",
-      "gpt-5.5-pro",
-      "gpt-5.4",
-      "gpt-5.4-pro",
-      "gpt-5.4-mini",
-      "gpt-5.4-nano",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "anthropic")?.models).toEqual([
-      "claude-fable-5",
-      "claude-opus-4-8",
+    for (const provider of llmProviders) {
+      expect(provider.models[0]).toBe(defaultModelForProvider(provider.id));
+      expect(new Set(provider.models).size).toBe(provider.models.length);
+    }
+    expect(
+      Object.fromEntries(llmProviders.map(({ id }) => [id, defaultModelForProvider(id)])),
+    ).toEqual({
+      openrouter: "openai/gpt-6.2-sol",
+      "opencode-go": "glm-5.4",
+      umans: "umans/umans-coder",
+      openai: "gpt-6.2-sol",
+      anthropic: "claude-sonnet-5-5",
+      gemini: "gemini-4-neon",
+      deepseek: "deepseek-flash",
+      mistral: "mistral-large-4-0",
+      groq: "openai/gpt-oss-120b",
+      cerebras: "gpt-oss-120b",
+      xai: "grok-4.7",
+      perplexity: "openai/gpt-6.2-sol",
+    });
+    const models = llmProviders.flatMap((provider) => provider.models);
+    for (const removed of [
+      "openai/gpt-5.5",
       "claude-sonnet-4-6",
-      "claude-haiku-4-5",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "gemini")?.models).toEqual([
-      "gemini-3.5-flash",
       "gemini-3.1-pro-preview",
-      "gemini-3.1-flash-lite",
-      "gemini-3-flash-preview",
-      "gemini-flash-latest",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "deepseek")?.models).toEqual([
-      "deepseek-v4-pro",
-      "deepseek-v4-flash",
       "deepseek-chat",
       "deepseek-reasoner",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "mistral")?.models).toEqual([
-      "mistral-medium-latest",
-      "mistral-large-latest",
-      "mistral-small-latest",
-      "devstral-latest",
-      "devstral-small-latest",
-      "magistral-medium-latest",
-      "magistral-small-latest",
-      "codestral-latest",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "groq")?.models).toEqual([
-      "openai/gpt-oss-120b",
-      "openai/gpt-oss-20b",
-      "qwen/qwen3-32b",
-      "meta-llama/llama-4-scout-17b-16e-instruct",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "cerebras")?.models).toEqual([
-      "gpt-oss-120b",
       "zai-glm-4.7",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "xai")?.models).toEqual([
-      "grok-4.5",
-      "grok-4.5-latest",
-    ]);
-    expect(llmProviders.find((provider) => provider.id === "perplexity")?.models).toEqual([
-      "sonar-pro",
-      "sonar",
-      "sonar-reasoning-pro",
       "sonar-deep-research",
-    ]);
+    ])
+      expect(models).not.toContain(removed);
     expect(
       llmProviders
         .filter((provider) =>
@@ -238,7 +193,35 @@ describe("llm-generation", () => {
       }),
     );
     const requestBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
-    expect(requestBody.max_completion_tokens).toBe(openRouterMaxCompletionTokens);
+    expect(requestBody.max_tokens).toBe(openRouterMaxCompletionTokens);
+  });
+
+  it.each([
+    ["openai/gpt-6.2-sol", "max_completion_tokens"],
+    ["anthropic/claude-sonnet-5.5", "max_completion_tokens"],
+    ["google/gemini-4-neon", "max_tokens"],
+    ["deepseek/deepseek-v4.1-flash", "max_tokens"],
+    ["custom/model", "max_tokens"],
+  ] as const)("sends supported generation parameters for %s", async (model, maxTokenField) => {
+    const fetcher = vi.fn<MockFetch>(async () =>
+      jsonResponse({ choices: [{ finish_reason: "stop", message: { content: "# 초안" } }] }),
+    );
+    await requestLlmMarkdown(
+      {
+        provider: "openrouter",
+        apiKey: "key",
+        model,
+        userPrompt: "요청",
+        authoringPrompt: "가이드",
+      },
+      fetcher,
+    );
+    const body = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(body).toMatchObject({ model, [maxTokenField]: openRouterMaxCompletionTokens });
+    expect(body).not.toHaveProperty(
+      maxTokenField === "max_tokens" ? "max_completion_tokens" : "max_tokens",
+    );
+    expect(body).not.toHaveProperty("temperature");
   });
 
   it.each([
@@ -505,6 +488,7 @@ describe("llm-generation", () => {
             id: "openai/gpt-4.1-mini",
             name: "GPT-4.1 Mini",
             context_length: 1047576,
+            supported_parameters: ["max_tokens", "max_completion_tokens"],
             architecture: {
               input_modalities: ["text"],
               output_modalities: ["text"],
@@ -527,6 +511,7 @@ describe("llm-generation", () => {
         id: "openai/gpt-4.1-mini",
         name: "GPT-4.1 Mini",
         contextLength: 1047576,
+        maxTokenField: "max_completion_tokens",
       },
     ]);
     expect(fetcher).toHaveBeenCalledWith(
@@ -573,6 +558,23 @@ describe("llm-generation", () => {
     const url = new URL(String(fetcher.mock.calls[0]?.[0]));
     expect(url.searchParams.get("sort")).toBe("top-weekly");
     expect(url.searchParams.get("output_modalities")).toBe("text");
+  });
+
+  it("keeps active chat models and filters scheduled retirements and batch variants before limiting", async () => {
+    const fetcher = vi.fn<MockFetch>(async () =>
+      jsonResponse({
+        data: [
+          { id: "provider/ending", expiration_date: "2026-12-11" },
+          { id: "openai/gpt-6.2-sol:batch" },
+          { id: "provider/no-text", architecture: { output_modalities: ["image"] } },
+          { id: "google/gemini-4-neon", expiration_date: null },
+          { id: "provider/economy:free" },
+          { id: "anthropic/claude-sonnet-5.5" },
+        ],
+      }),
+    );
+    const models = await requestOpenRouterModels("", { limit: 2 }, fetcher);
+    expect(models.map(({ id }) => id)).toEqual(["google/gemini-4-neon", "provider/economy:free"]);
   });
 
   it("limits OpenRouter top-weekly models after text filtering while preserving server order", async () => {

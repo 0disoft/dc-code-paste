@@ -26,6 +26,7 @@ export type LlmRequestInput = {
   provider: LlmProviderId;
   apiKey: string;
   model: string;
+  openRouterMaxTokenField?: ChatMaxTokenField;
   userPrompt: string;
   authoringPrompt: string;
   siteUrl?: string;
@@ -52,6 +53,7 @@ export type OpenRouterModelOption = {
   id: string;
   name: string;
   contextLength?: number;
+  maxTokenField?: ChatMaxTokenField;
 };
 
 export type OpenRouterModelRequestOptions = {
@@ -66,46 +68,45 @@ export type LlmModelAutocompleteOption = {
 
 type LlmFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+type ChatMaxTokenField = "max_tokens" | "max_completion_tokens";
+
 type OpenAiCompatibleChatOptions = {
   endpoint: string;
-  maxTokenField?: "max_tokens" | "max_completion_tokens";
+  maxTokenField?: ChatMaxTokenField;
   extraHeaders?: Record<string, string>;
   extraBody?: Record<string, unknown>;
 };
 
 export const openCodeGoModelIds = [
-  "glm-5.2",
-  "glm-5.1",
-  "kimi-k2.7-code",
-  "kimi-k2.6",
+  "glm-5.4",
+  "glm-5.3-flash",
+  "gpt-6-luna",
+  "claude-haiku-5-5",
+  "grok-4.7",
+  "kimi-k3.1-pro",
+  "deepseek-v4.1-flash",
   "deepseek-v4-pro",
-  "deepseek-v4-flash",
-  "mimo-v2.5",
-  "mimo-v2.5-pro",
-  "minimax-m3",
-  "minimax-m2.7",
-  "minimax-m2.5",
-  "qwen3.7-max",
-  "qwen3.7-plus",
-  "qwen3.6-plus",
+  "mimo-v2.6-pro",
+  "mimo-v2.6-flash",
+  "minimax-m4",
+  "minimax-m3.1-flash",
+  "qwen4-max",
+  "qwen3.8-flash",
 ];
-
-const openCodeGoMessagesModelIds = new Set([
-  "minimax-m3",
-  "minimax-m2.7",
-  "minimax-m2.5",
-  "qwen3.7-max",
-  "qwen3.7-plus",
-  "qwen3.6-plus",
-]);
 
 export const umansModelIds = [
   "umans/umans-coder",
-  "umans/umans-kimi-k2.7",
-  "umans/umans-glm-5.2",
   "umans/umans-flash",
-  "umans/umans-qwen3.6-35b-a3b",
-  "umans/umans-glm-5.1",
+  "umans/umans-deepseek-v4.1-flash",
+  "umans/umans-kimi-k3.1-pro",
+  "umans/umans-glm-5.3",
+];
+
+const openRouterModelsWithCompletionLimit = [
+  "openai/gpt-6.2-sol",
+  "openai/gpt-6.2-astra",
+  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-opus-5.5",
 ];
 
 export const llmProviders: LlmProviderDefinition[] = [
@@ -113,10 +114,10 @@ export const llmProviders: LlmProviderDefinition[] = [
     id: "openrouter",
     label: "OpenRouter",
     models: [
-      "openai/gpt-5.5",
-      "anthropic/claude-fable-5",
-      "google/gemini-3.5-flash",
-      "deepseek/deepseek-chat",
+      ...openRouterModelsWithCompletionLimit,
+      "google/gemini-4-neon",
+      "google/gemini-4-hydrogen",
+      "deepseek/deepseek-v4.1-flash",
     ],
     apiKeyPlaceholder: "sk-or-v1-...",
   },
@@ -140,7 +141,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "openai",
     label: "OpenAI",
-    models: ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.4-pro", "gpt-5.4-mini", "gpt-5.4-nano"],
+    models: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
     apiKeyPlaceholder: "sk-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -148,7 +149,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "anthropic",
     label: "Claude",
-    models: ["claude-fable-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5"],
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     apiKeyPlaceholder: "sk-ant-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -156,13 +157,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "gemini",
     label: "Gemini",
-    models: [
-      "gemini-3.5-flash",
-      "gemini-3.1-pro-preview",
-      "gemini-3.1-flash-lite",
-      "gemini-3-flash-preview",
-      "gemini-flash-latest",
-    ],
+    models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
     apiKeyPlaceholder: "AIza...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -170,7 +165,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "deepseek",
     label: "DeepSeek",
-    models: ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"],
+    models: ["deepseek-flash", "deepseek-v4-pro"],
     apiKeyPlaceholder: "sk-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -178,16 +173,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "mistral",
     label: "Mistral",
-    models: [
-      "mistral-medium-latest",
-      "mistral-large-latest",
-      "mistral-small-latest",
-      "devstral-latest",
-      "devstral-small-latest",
-      "magistral-medium-latest",
-      "magistral-small-latest",
-      "codestral-latest",
-    ],
+    models: ["mistral-large-4-0", "mistral-small-latest"],
     apiKeyPlaceholder: "...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -195,12 +181,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "groq",
     label: "Groq",
-    models: [
-      "openai/gpt-oss-120b",
-      "openai/gpt-oss-20b",
-      "qwen/qwen3-32b",
-      "meta-llama/llama-4-scout-17b-16e-instruct",
-    ],
+    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
     apiKeyPlaceholder: "gsk_...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -208,7 +189,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "cerebras",
     label: "Cerebras",
-    models: ["gpt-oss-120b", "zai-glm-4.7"],
+    models: ["gpt-oss-120b", "qwen-3.8-27b"],
     apiKeyPlaceholder: "csk-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -216,7 +197,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "xai",
     label: "xAI",
-    models: ["grok-4.5", "grok-4.5-latest"],
+    models: ["grok-4.7", "grok-4.6"],
     apiKeyPlaceholder: "xai-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -224,7 +205,7 @@ export const llmProviders: LlmProviderDefinition[] = [
   {
     id: "perplexity",
     label: "Perplexity",
-    models: ["sonar-pro", "sonar", "sonar-reasoning-pro", "sonar-deep-research"],
+    models: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5-5", "google/gemini-4-hydrogen"],
     apiKeyPlaceholder: "pplx-...",
     supportsBrowserGeneration: false,
     browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
@@ -246,9 +227,18 @@ export function providerDefinition(providerId: LlmProviderId) {
 
 export function normalizeGeneratedMarkdown(value: string) {
   const trimmed = value.trim();
-  const fenced = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
+  const lines = trimmed.split(/\r?\n/);
+  const opening = /^(`{3,}|~{3,})[ \t]*(?:markdown|md)?[ \t]*$/i.exec(lines[0] ?? "")?.[1];
+  if (!opening) return trimmed;
 
-  return fenced?.[1]?.trim() ?? trimmed;
+  // Strip a wrapper only when its matching fence contains the entire response.
+  const end = lines.findIndex((line, index) => {
+    const fence = line.trim();
+    return (
+      index > 0 && fence.length >= opening.length && [...fence].every((char) => char === opening[0])
+    );
+  });
+  return end === lines.length - 1 ? lines.slice(1, end).join("\n").trim() : trimmed;
 }
 
 export function buildLlmAuthoringMessages(authoringPrompt: string, userPrompt: string) {
@@ -307,8 +297,13 @@ export async function requestLlmMarkdown(
         ? await requestGemini(input, messages, fetcher)
         : input.provider === "openai"
           ? await requestOpenAi(input, messages, fetcher)
-          : input.provider === "opencode-go"
-            ? await requestOpenCodeGo(input, messages, fetcher)
+          : input.provider === "perplexity"
+            ? await requestOpenAiCompatibleResponses(
+                input,
+                messages,
+                fetcher,
+                "https://api.perplexity.ai/v1/responses",
+              )
             : input.provider === "umans"
               ? await requestUmans(input, messages, fetcher)
               : input.provider === "openrouter"
@@ -433,6 +428,10 @@ async function requestOpenRouter(
   messages: ReturnType<typeof buildLlmAuthoringMessages>,
   fetcher: LlmFetch,
 ) {
+  const model = input.model.trim();
+  const maxTokenField =
+    input.openRouterMaxTokenField ??
+    (openRouterModelsWithCompletionLimit.includes(model) ? "max_completion_tokens" : "max_tokens");
   const response = await fetcher("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     signal: input.signal,
@@ -443,9 +442,8 @@ async function requestOpenRouter(
       "X-Title": input.appTitle ?? "dc-code-paste",
     },
     body: JSON.stringify({
-      model: input.model.trim(),
-      temperature: 0.7,
-      max_completion_tokens: openRouterMaxCompletionTokens,
+      model,
+      [maxTokenField]: openRouterMaxCompletionTokens,
       messages: [
         { role: "system", content: messages.system },
         { role: "user", content: messages.user },
@@ -455,62 +453,6 @@ async function requestOpenRouter(
 
   const payload = await readJsonResponse(response, maxLlmResponseChars);
   return extractOpenRouterCompletion(payload);
-}
-
-async function requestOpenCodeGo(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  if (openCodeGoMessagesModelIds.has(input.model.trim())) {
-    return requestOpenCodeGoMessages(input, messages, fetcher);
-  }
-
-  const response = await fetcher("https://opencode.ai/zen/go/v1/chat/completions", {
-    method: "POST",
-    signal: input.signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${input.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: input.model.trim(),
-      messages: [
-        { role: "system", content: messages.system },
-        { role: "user", content: messages.user },
-      ],
-      thinking: { type: "disabled" },
-      max_tokens: 4500,
-      stream: false,
-    }),
-  });
-
-  const payload = await readJsonResponse(response);
-  return extractOpenAiCompatibleText(payload);
-}
-
-async function requestOpenCodeGoMessages(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  const response = await fetcher("https://opencode.ai/zen/go/v1/messages", {
-    method: "POST",
-    signal: input.signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${input.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: input.model.trim(),
-      max_tokens: 4500,
-      system: messages.system,
-      messages: [{ role: "user", content: messages.user }],
-    }),
-  });
-
-  const payload = await readJsonResponse(response);
-  return extractAnthropicText(payload);
 }
 
 async function requestOpenAi(
@@ -554,8 +496,14 @@ async function requestOpenAiCompatibleResponses(
     },
     body: JSON.stringify({
       model: input.model.trim(),
-      instructions: messages.system,
-      input: messages.user,
+      ...(input.provider === "openai"
+        ? {
+            input: [
+              { role: "developer", content: messages.system },
+              { role: "user", content: messages.user },
+            ],
+          }
+        : { instructions: messages.system, input: messages.user }),
     }),
   });
 
@@ -596,9 +544,9 @@ function openAiCompatibleChatOptions(provider: LlmProviderId): OpenAiCompatibleC
         endpoint: "https://api.x.ai/v1/chat/completions",
         maxTokenField: "max_tokens",
       };
-    case "perplexity":
+    case "opencode-go":
       return {
-        endpoint: "https://api.perplexity.ai/chat/completions",
+        endpoint: "https://opencode.ai/inference/go/openai/v1/chat/completions",
         maxTokenField: "max_tokens",
       };
     default:
@@ -614,7 +562,6 @@ async function requestOpenAiCompatibleChat(
   const options = openAiCompatibleChatOptions(input.provider);
   const body: Record<string, unknown> = {
     model: input.model.trim(),
-    temperature: 0.7,
     stream: false,
     messages: [
       { role: "system", content: messages.system },
@@ -659,7 +606,6 @@ async function requestAnthropic(
     body: JSON.stringify({
       model: input.model.trim(),
       max_tokens: 4500,
-      temperature: 0.7,
       system: messages.system,
       messages: [{ role: "user", content: messages.user }],
     }),
@@ -693,9 +639,6 @@ async function requestGemini(
             parts: [{ text: messages.user }],
           },
         ],
-        generationConfig: {
-          temperature: 0.7,
-        },
       }),
     },
   );
@@ -885,7 +828,15 @@ function extractOpenRouterModels(
 
   const models = payload.data
     .map((item): OpenRouterModelOption | null => {
-      if (!isRecord(item) || typeof item.id !== "string") {
+      if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim()) {
+        return null;
+      }
+
+      // OpenRouter provides batch-only IDs and announced sunset dates in the live catalog.
+      if (
+        item.id.endsWith(":batch") ||
+        (typeof item.expiration_date === "string" && item.expiration_date.trim())
+      ) {
         return null;
       }
 
@@ -905,10 +856,19 @@ function extractOpenRouterModels(
         return null;
       }
 
+      const parameters: unknown[] = Array.isArray(item.supported_parameters)
+        ? item.supported_parameters
+        : [];
+      const maxTokenField = parameters.includes("max_completion_tokens")
+        ? "max_completion_tokens"
+        : parameters.includes("max_tokens")
+          ? "max_tokens"
+          : undefined;
       return {
         id: item.id,
         name: typeof item.name === "string" ? item.name : item.id,
         contextLength: typeof item.context_length === "number" ? item.context_length : undefined,
+        ...(maxTokenField ? { maxTokenField } : {}),
       };
     })
     .filter((model): model is OpenRouterModelOption => model !== null);

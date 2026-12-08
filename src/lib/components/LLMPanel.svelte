@@ -295,6 +295,9 @@
                 class="markdown-status llm-status"
                 >{openRouterModelStateLabel}</span
             >
+            {#if openRouterModelState === "error"}
+                <span class="llm-note">모델 칸에서 추천을 보거나 ID를 직접 입력할 수 있습니다.</span>
+            {/if}
         {/if}
         {#if llmProvider === "opencode-go"}
             <span
