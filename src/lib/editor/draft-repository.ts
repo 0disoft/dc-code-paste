@@ -444,6 +444,9 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
   }
 
   return {
+    async ready() {
+      await database;
+    },
     initialize,
     list,
     get,

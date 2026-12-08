@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { openReadyEditor } from "../fixtures/editor-browser";
 import { expect, test } from "@playwright/test";
 
 const changes = [
@@ -109,8 +110,7 @@ for (const mobile of [false, true]) {
     page,
   }) => {
     if (mobile) await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("./");
-    const editor = page.locator(".article-editor");
+    const editor = await openReadyEditor(page);
     await expect(editor).toContainText("DC-CODE-PASTE");
     const callout = editor.locator(".dc-callout").first();
     await callout.locator("p").first().click();

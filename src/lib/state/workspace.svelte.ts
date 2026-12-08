@@ -3369,6 +3369,7 @@ export function createWorkspaceState() {
   onMount(() => {
     let mountedEditor: Editor | undefined;
     let settleEditorCreation: (() => void) | undefined;
+    let openingDraftRepository: DraftRepository | undefined;
     const closeFloatingMenus = () => closeCodeLineContextMenu();
     const flushDraftOnPageExit = () => {
       const pending = draftPersistence.captureExit();
@@ -3458,7 +3459,22 @@ export function createWorkspaceState() {
     document.addEventListener("visibilitychange", flushDraftWhenHidden);
     refreshPresetSnapshots();
 
+    async function openEditorDraftRepository(storage: Storage | undefined) {
+      try {
+        const repository = createDraftRepository(window.indexedDB, storage);
+        openingDraftRepository = repository;
+        await repository.ready();
+        return repository;
+      } catch {
+        return undefined;
+      }
+    }
+
     async function mountEditor() {
+      const storage = draftStorage();
+      // Opening IndexedDB does not need the editor schema. Only draft validation
+      // and migration have to wait for the extensions.
+      const openingRepository = openEditorDraftRepository(storage);
       const [{ Editor, getSchema }, { createEditorExtensions }] = await Promise.all([
         import("@tiptap/core"),
         import("#lib/editor/extensions.ts"),
@@ -3470,7 +3486,6 @@ export function createWorkspaceState() {
 
       const extensions = createEditorExtensions();
       const schema = getSchema(extensions);
-      const storage = draftStorage();
       rememberedWritingAppearance = readWritingDefaults(storage);
       const validate = (snapshot: { document: JSONContent }) => {
         try {
@@ -3481,9 +3496,12 @@ export function createWorkspaceState() {
         }
       };
       try {
+        const repository = await openingRepository;
+        if (editorMountController.isDisposed || !editorHost) return;
+        openingDraftRepository = undefined;
         draftRepository?.close();
-        const repository = createDraftRepository(window.indexedDB, storage);
         draftRepository = repository;
+        if (!repository) throw new Error("Draft database is unavailable.");
         const view = await recoverExitedDraft(
           repository,
           await repository.initialize(
@@ -3659,6 +3677,8 @@ export function createWorkspaceState() {
         editorMountState = value;
       },
       onFailure() {
+        openingDraftRepository?.close();
+        openingDraftRepository = undefined;
         canPersistDraft = false;
       },
     });
@@ -3667,6 +3687,8 @@ export function createWorkspaceState() {
 
     return () => {
       editorMountController.dispose();
+      openingDraftRepository?.close();
+      openingDraftRepository = undefined;
       settleEditorCreation?.();
       settleEditorCreation = undefined;
       retryEditorMount = undefined;

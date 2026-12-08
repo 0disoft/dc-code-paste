@@ -1,11 +1,12 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw } from "../fixtures/draft-browser";
+import { openReadyEditor } from "../fixtures/editor-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 async function waitForEditor(page: Page) {
-  await page.goto("./");
-  await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
+  const editor = await openReadyEditor(page);
+  await expect(editor).toContainText("DC-CODE-PASTE");
 }
 
 async function openTool(page: Page, name: string) {

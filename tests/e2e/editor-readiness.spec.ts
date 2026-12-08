@@ -1,5 +1,46 @@
 import { expect, test } from "@playwright/test";
 
+test("opens the draft database while the editor extensions are still loading", async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, version) {
+      const request = open.call(this, name, version);
+      if (name === "dc-code-paste:workspace") {
+        request.addEventListener("success", () => {
+          document.documentElement.dataset.draftDatabaseOpened = "true";
+        });
+      }
+      return request;
+    };
+  });
+  let releaseExtensions!: () => void;
+  const extensionsGate = new Promise<void>((resolve) => {
+    releaseExtensions = resolve;
+  });
+  let extensionsRequested = false;
+  await page.route(/\/_app\/immutable\/chunks\/[^/]+\.js$/, async (route) => {
+    const response = await route.fetch();
+    if ((await response.text()).includes("dcCodeBlockHighlight")) {
+      extensionsRequested = true;
+      await extensionsGate;
+    }
+    await route.fulfill({ response });
+  });
+
+  const surface = page.locator(".editor-surface");
+  try {
+    await page.goto("./", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => extensionsRequested).toBe(true);
+    await expect(page.locator("html")).toHaveAttribute("data-draft-database-opened", "true");
+    await expect(surface).toHaveAttribute("aria-busy", "true");
+    await expect(surface.locator(".article-editor")).toHaveCount(0);
+  } finally {
+    releaseExtensions();
+  }
+  await expect(surface).toHaveAttribute("aria-busy", "false");
+  await expect(surface.locator(".article-editor")).toContainText("DC-CODE-PASTE");
+});
+
 for (const mobile of [false, true]) {
   test(`blocks editing until delayed initialization finishes on ${mobile ? "mobile" : "desktop"}`, async ({
     page,
