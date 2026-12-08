@@ -133,6 +133,47 @@ test("imports legacy records once and preserves them when the migration aborts",
   ).toBe(true);
 });
 
+test("reads draft titles only for an open storage panel and keeps that panel current", async ({
+  page,
+  context,
+}) => {
+  const readCountKey = "test:draft-list-read-count";
+  await page.addInitScript((key) => {
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (query, count) {
+      if (this.name === "drafts" && this.transaction.mode === "readonly") {
+        sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key)) + 1));
+      }
+      return getAll.call(this, query, count);
+    };
+  }, readCountKey);
+  const listReads = () => page.evaluate((key) => Number(sessionStorage.getItem(key)), readCountKey);
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await replaceWithMarkdown(page, "# 닫힌 저장함에서 편집한 글");
+  await expect
+    .poll(() => readWorkspaceRecord(page, "drafts", "initial"))
+    .toMatchObject({
+      title: "닫힌 저장함에서 편집한 글",
+    });
+  await expect(page.locator(".topbar-status")).toContainText("저장됨");
+  expect(await listReads()).toBe(0);
+
+  await openTool(page, "저장함");
+  const list = page.getByRole("region", { name: "내 글", exact: true });
+  await expect(list.getByText("닫힌 저장함에서 편집한 글", { exact: true })).toBeVisible();
+  expect(await listReads()).toBe(1);
+
+  const otherTab = await context.newPage();
+  await otherTab.goto("./");
+  await ready(otherTab);
+  await openTool(otherTab, "저장함");
+  await otherTab.getByRole("button", { name: "새 초안", exact: true }).click();
+  await expect(list.getByText("제목 없는 글", { exact: true })).toBeVisible();
+  expect(await listReads()).toBeGreaterThan(1);
+});
+
 test("keeps history, copies and undo scoped to a draft through switching, archiving and reload", async ({
   page,
 }) => {

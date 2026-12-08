@@ -972,10 +972,11 @@ export function createWorkspaceState() {
   }
 
   async function refreshDraftList() {
+    if (!isStoragePanelOpen) return;
     const turn = ++listTurn;
     try {
       const entries = await draftRepository?.list();
-      if (entries && turn === listTurn) draftList = entries;
+      if (entries && turn === listTurn && isStoragePanelOpen) draftList = entries;
     } catch {
       // Retain the last list if storage becomes unavailable.
     }
@@ -3694,6 +3695,10 @@ export function createWorkspaceState() {
     }
     previewRenderer.schedulePreviewRender(snapshot, immediately ? 0 : undefined);
     return clearScheduledPreviewRender;
+  });
+
+  $effect(() => {
+    if (isStoragePanelOpen) void refreshDraftList();
   });
 
   $effect(() => {
