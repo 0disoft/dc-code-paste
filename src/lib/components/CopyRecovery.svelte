@@ -15,7 +15,7 @@
     const previewFailed = $derived(workspace.copyState === "error" || workspace.copyState === "render-error");
     const failed = $derived(previewFailed || workspace.sourceCopyState === "error");
     const renderFailed = $derived(workspace.copyState === "render-error");
-    const html = $derived(previewFailed ? workspace.manualCopyHtml : workspace.html);
+    const html = $derived(workspace.manualCopyHtml);
 
     $effect(() => {
         if (failed && !dialog.open) {
@@ -36,10 +36,7 @@
     }
 
     function retry() {
-        const preview = previewFailed;
-        workspace.dismissCopyErrors();
-        if (preview) void workspace.copyPreview();
-        else void workspace.copySourceHtml();
+        void workspace.retryFailedCopy(returnTo);
     }
 
     function restoreFocus() {
@@ -64,7 +61,7 @@
                 <button class="ui-btn ui-btn--primary" type="button" onclick={selectSource}>원문 전체 선택</button>
                 <button class="ui-btn ui-btn--outline" type="button" onclick={saveFile}><Download size={15} aria-hidden="true" /> HTML 파일 저장</button>
             {/if}
-            <button class="ui-btn ui-btn--outline" type="button" onclick={retry}><RefreshCw size={15} aria-hidden="true" /> 다시 복사</button>
+            <button class="ui-btn ui-btn--outline" type="button" disabled={workspace.isCopying} onclick={retry}><RefreshCw size={15} aria-hidden="true" /> 다시 복사</button>
         </div>
         {#if fileError}<p role="alert" class="file-error">{fileError}</p>{/if}
     </div>

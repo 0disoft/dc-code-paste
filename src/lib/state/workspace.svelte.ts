@@ -229,10 +229,12 @@ import {
 import {
   copyDcPreview,
   copyPlainTextWithState,
-  copySourceHtml as copySourceHtmlText,
+  copyRenderedHtml,
   createCopyFeedbackController,
   createCopyTaskController,
   type CopyChannel,
+  type PublicationSnapshot,
+  type RenderedPublication,
   createWorkspacePreviewRenderer,
 } from "#lib/state/workspace-export.ts";
 import { createLlmRequestController, type LlmGenerationState } from "#lib/state/llm-request.ts";
@@ -385,7 +387,8 @@ export function createWorkspaceState() {
   }>();
   let sentenceRelationError = $state("");
 
-  let html = $state("");
+  let previewOutput = $state.raw<RenderedPublication>();
+  const html = $derived(previewOutput?.html ?? "");
   let previewVisible = $state(false);
 
   let isRendering = $state(false);
@@ -396,7 +399,7 @@ export function createWorkspaceState() {
   let previewMode = $state<"rendered" | "source">("rendered");
 
   let copyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
-  let manualCopyHtml = $state("");
+  let failedCopyOutput = $state.raw<RenderedPublication>();
   let lastCopiedOutput = $state<CopiedOutput>();
   let copiedOutputPersisted = $state(true);
   let copiedOutputError = $state("");
@@ -643,8 +646,8 @@ export function createWorkspaceState() {
   const previewRenderer = createWorkspacePreviewRenderer({
     debounceMs: previewRenderDebounceMs,
     renderDocument: exportSession.exportDocument,
-    setHtml(value) {
-      html = value;
+    setOutput(value) {
+      previewOutput = value;
     },
     setIsRendering(value) {
       isRendering = value;
@@ -1465,20 +1468,37 @@ export function createWorkspaceState() {
     };
   }
 
-  async function renderPreview(nextDocument: JSONContent, options: DcExportOptions) {
-    await previewRenderer.renderPreview(nextDocument, options);
+  function capturePublication(): PublicationSnapshot {
+    return {
+      document: documentJson,
+      options: exportOptions(),
+      preferences: untrack(currentDraftPreferences),
+    };
   }
 
+  function matchesCurrentPublication(snapshot: PublicationSnapshot) {
+    return (
+      snapshot.document === documentJson &&
+      JSON.stringify(snapshot.options) === JSON.stringify(exportOptions())
+    );
+  }
+
+  const canCopySource = $derived(
+    Boolean(
+      !activeCopyChannel &&
+      !isRendering &&
+      !previewError &&
+      previewOutput?.html &&
+      matchesCurrentPublication(previewOutput.snapshot),
+    ),
+  );
+
   async function retryPreview() {
-    await renderPreview(documentJson, exportOptions());
+    await previewRenderer.renderPreview(capturePublication());
   }
 
   function retryEditor() {
     void retryEditorMount?.();
-  }
-
-  function schedulePreviewRender(nextDocument: JSONContent, options: DcExportOptions) {
-    previewRenderer.schedulePreviewRender(nextDocument, options);
   }
 
   function setPreviewVisible(value: boolean) {
@@ -2795,27 +2815,21 @@ export function createWorkspaceState() {
         copyState = value;
       });
       if (!operation) return;
-      const currentDocument = documentJson;
-      const currentOptions = exportOptions();
-      const preferences = cloneDraftPreferences(currentDraftPreferences());
-      const plainText = exportDocumentToPlainText(currentDocument);
-      const optionsFingerprint = JSON.stringify(currentOptions);
-      const isCurrent = () =>
-        operation.isCurrent() &&
-        documentJson === currentDocument &&
-        JSON.stringify(exportOptions()) === optionsFingerprint;
+      const snapshot = capturePublication();
+      const plainText = exportDocumentToPlainText(snapshot.document);
+      const isCurrent = () => operation.isCurrent() && matchesCurrentPublication(snapshot);
       await copyDcPreview({
-        document: currentDocument,
-        exportOptions: currentOptions,
+        document: snapshot.document,
+        exportOptions: snapshot.options,
         renderDocument: exportSession.exportDocument,
         plainText,
         onCopied(value) {
           if (operation.isCurrent())
-            rememberCopiedOutput(currentDocument, preferences, value, plainText, "preview");
+            rememberCopiedOutput({ snapshot, html: value }, plainText, "preview");
         },
         isCurrent,
         setManualHtml(value) {
-          if (isCurrent()) manualCopyHtml = value;
+          if (isCurrent()) failedCopyOutput = value ? { snapshot, html: value } : undefined;
         },
         setState: operation.setState,
         scheduleReset: operation.scheduleReset,
@@ -2824,19 +2838,29 @@ export function createWorkspaceState() {
   }
 
   async function copySourceHtml() {
-    return copyTasks.run("source", async () => {
-      const operation = copyFeedback.begin("source", (value) => {
-        sourceCopyState = value;
+    const output = previewOutput;
+    if (!output || !canCopySource) return;
+    return copyPublishedHtml(output, "source");
+  }
+
+  async function copyPublishedHtml(output: RenderedPublication, channel: CopiedOutput["channel"]) {
+    return copyTasks.run(channel, async () => {
+      const operation = copyFeedback.begin(channel, (value) => {
+        if (channel === "source") sourceCopyState = value;
+        else copyState = value;
       });
       if (!operation) return;
-      const document = documentJson;
-      const preferences = cloneDraftPreferences(currentDraftPreferences());
-      const plainText = exportDocumentToPlainText(document);
-      await copySourceHtmlText({
-        html,
-        onCopied(value) {
-          if (operation.isCurrent())
-            rememberCopiedOutput(document, preferences, value, plainText, "source");
+      const plainText = exportDocumentToPlainText(output.snapshot.document);
+      failedCopyOutput = undefined;
+      await copyRenderedHtml({
+        html: output.html,
+        channel,
+        plainText,
+        onCopied() {
+          if (operation.isCurrent()) rememberCopiedOutput(output, plainText, channel);
+        },
+        onFailed() {
+          if (operation.isCurrent()) failedCopyOutput = output;
         },
         setState: operation.setState,
         scheduleReset: operation.scheduleReset,
@@ -2844,14 +2868,24 @@ export function createWorkspaceState() {
     });
   }
 
+  function retryFailedCopy(channel: CopiedOutput["channel"]) {
+    const output = failedCopyOutput;
+    if (output) return copyPublishedHtml(output, channel);
+    return channel === "preview" ? copyPreview() : copySourceHtml();
+  }
+
   function rememberCopiedOutput(
-    document: JSONContent,
-    preferences: DraftPreferences,
-    html: string,
+    { snapshot, html }: RenderedPublication,
     plainText: string,
     channel: CopiedOutput["channel"],
   ) {
-    const output = createCopiedOutput(document, preferences, html, plainText, channel);
+    const output = createCopiedOutput(
+      snapshot.document,
+      snapshot.preferences,
+      html,
+      plainText,
+      channel,
+    );
     if (!output) return;
     lastCopiedOutput = output;
     copiedOutputPersisted = writeCopiedOutput(draftStorage(), output);
@@ -3232,7 +3266,7 @@ export function createWorkspaceState() {
 
   $effect(() => {
     if (!previewVisible && !isCopiedOutputOpen) return;
-    schedulePreviewRender(documentJson, exportOptions());
+    previewRenderer.schedulePreviewRender(capturePublication());
     return clearScheduledPreviewRender;
   });
 
@@ -3666,9 +3700,6 @@ export function createWorkspaceState() {
     get html() {
       return html;
     },
-    set html(value) {
-      html = value;
-    },
     get isRendering() {
       return isRendering;
     },
@@ -3699,13 +3730,17 @@ export function createWorkspaceState() {
     get isCopyDisabled() {
       return isCopyDisabled;
     },
-    get manualCopyHtml() {
-      return manualCopyHtml;
+    get canCopySource() {
+      return canCopySource;
     },
+    get manualCopyHtml() {
+      return failedCopyOutput?.html ?? "";
+    },
+    retryFailedCopy,
     dismissCopyErrors() {
       copyState = "idle";
       sourceCopyState = "idle";
-      manualCopyHtml = "";
+      failedCopyOutput = undefined;
     },
     set copyState(value) {
       copyState = value;
@@ -4011,8 +4046,6 @@ export function createWorkspaceState() {
     savePresetRename,
     deletePreset,
     exportOptions,
-    renderPreview,
-    schedulePreviewRender,
     setPreviewVisible,
     retryPreview,
     retryEditor,

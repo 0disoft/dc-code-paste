@@ -8,6 +8,7 @@
         type RoundtripBlock,
         type RoundtripChange,
         type RoundtripComparison,
+        type RoundtripDetail,
         type RoundtripSnapshot,
     } from "#lib/editor/roundtrip-comparison.ts";
     import {
@@ -47,12 +48,20 @@
         missing: "돌아오지 않은 구간",
         added: "새로 생긴 구간",
         structure: "문단·공백 구분이 바뀐 구간",
+        format: "서식이나 링크가 바뀐 구간",
     };
     const kindNotes: Record<RoundtripChange["kind"], string> = {
         changed: "글자가 달라졌습니다.",
         missing: "복사 당시에는 있었지만 돌아온 내용에는 없습니다.",
         added: "복사 당시에는 없던 내용입니다.",
         structure: "문단 구분이나 공백이 달라졌습니다.",
+        format: "글자는 그대로이고 아래 항목이 달라졌습니다.",
+    };
+    const detailLabels: Record<RoundtripDetail, string> = {
+        links: "링크 주소·표기",
+        list: "목록 종류·번호",
+        formatting: "강조·색상",
+        "code-whitespace": "코드 들여쓰기·공백",
     };
 
     /** Show what the reader would see when the clipboard carried no plain text. */
@@ -253,7 +262,7 @@
         <section class="rt-result" aria-label="붙여넣기 비교 결과">
             <p class="rt-mode-note">{result.after.mode === "html" ? "서식 있는 내용을 가져왔습니다. 붙여넣기 뒤 직접 수정한 내용도 차이로 표시합니다." : "일반 텍스트만 가져왔습니다. 링크·목록·서식 정보는 확인할 수 없습니다."}</p>
             {#if result.coarse}<p class="rt-mode-note">내용이 많아 문단을 통째로 견줬습니다. 줄이 정확히 맞지 않을 수 있으니 각 구간을 스크롤해 끝까지 확인하세요.</p>{/if}
-            {#if result.changes.length === 0}<p class="rt-same" role="status">텍스트 차이가 없습니다.</p>{/if}
+            {#if result.changes.every((change) => change.kind === "format")}<p class="rt-same" role="status">텍스트 차이가 없습니다.</p>{/if}
             <div class="rt-badges">
                 <span class="rt-badge" class:is-changed={result.linksChanged === true} class:is-unknown={result.linksChanged === null}>링크 {flagText(result.linksChanged)}</span>
                 <span class="rt-badge" class:is-changed={result.listsChanged === true} class:is-unknown={result.listsChanged === null}>목록 {flagText(result.listsChanged)}</span>
@@ -264,6 +273,11 @@
                     <div class="rt-change-head">
                         <h4 class="rt-change-title">{kindLabels[change.kind]}</h4>
                         <p class="rt-change-note">{kindNotes[change.kind]}</p>
+                        {#if change.details?.length}
+                            <div class="rt-badges" aria-label="이 구간에서 바뀐 항목">
+                                {#each change.details as detail (detail)}<span class="rt-badge is-changed">{detailLabels[detail]}</span>{/each}
+                            </div>
+                        {/if}
                     </div>
                     <div class="rt-change-grid">
                         <section class="rt-side" aria-label="복사 당시">

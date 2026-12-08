@@ -93,6 +93,27 @@ it("leaves rich-content checks unknown for plain-only clipboard data", () => {
   ]);
 });
 
+it("finds formatting differences on aligned blocks and distinguishes code whitespace", () => {
+  const before = snapshot(["앞 문장", "  code()", "뒤 문장"]);
+  const after = snapshot(["앞 문장", "code()", "뒤 문장"]);
+  before.blocks[0].details = { links: [], formatting: "bold" };
+  after.blocks[0].details = { links: [], formatting: "" };
+  before.blocks[1].code = after.blocks[1].code = true;
+  before.blocks[2].details = { links: [], formatting: "" };
+  after.blocks[2].details = {
+    links: [{ label: "뒤 문장", href: "https://example.com/" }],
+    formatting: "",
+  };
+
+  expect(
+    compareRoundtrip(before, after).changes.map(({ kind, details }) => ({ kind, details })),
+  ).toEqual([
+    { kind: "format", details: ["formatting"] },
+    { kind: "changed", details: ["code-whitespace"] },
+    { kind: "format", details: ["links"] },
+  ]);
+});
+
 it("bounds alignment work while still keeping all unmatched passages", () => {
   const before = snapshot(Array.from({ length: 1200 }, (_, index) => `이전 ${index}`));
   const after = snapshot(Array.from({ length: 1200 }, (_, index) => `이후 ${index}`));

@@ -4,6 +4,11 @@ export type RoundtripBlock = {
   text: string;
   code: boolean;
   range?: RoundtripRange;
+  details?: {
+    links: RoundtripLink[];
+    list?: { ordered: boolean; marker: string };
+    formatting: string;
+  };
 };
 export type RoundtripLink = { label: string; href: string };
 export type RoundtripList = { ordered: boolean; markers: string[]; items: string[] };
@@ -15,10 +20,12 @@ export type RoundtripSnapshot = {
   styles: string;
 };
 export type RoundtripChange = {
-  kind: "changed" | "missing" | "added" | "structure";
+  kind: "changed" | "missing" | "added" | "structure" | "format";
   before: RoundtripBlock[];
   after: RoundtripBlock[];
+  details?: RoundtripDetail[];
 };
+export type RoundtripDetail = "links" | "list" | "formatting" | "code-whitespace";
 export type RoundtripComparison = {
   before: RoundtripSnapshot;
   after: RoundtripSnapshot;
@@ -39,6 +46,26 @@ function sameWords(blocks: RoundtripBlock[]) {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function compareBlockDetails(before: RoundtripBlock, after: RoundtripBlock): RoundtripDetail[] {
+  const details: RoundtripDetail[] = [];
+  if (before.details && after.details) {
+    if (JSON.stringify(before.details.links) !== JSON.stringify(after.details.links))
+      details.push("links");
+    if (JSON.stringify(before.details.list) !== JSON.stringify(after.details.list))
+      details.push("list");
+    if (before.text === after.text && before.details.formatting !== after.details.formatting)
+      details.push("formatting");
+  }
+  if (
+    before.code &&
+    after.code &&
+    before.text !== after.text &&
+    before.text.replace(/\s/g, "") === after.text.replace(/\s/g, "")
+  )
+    details.push("code-whitespace");
+  return details;
 }
 
 /** Align unchanged passages first, with a bounded matrix for long pasted articles. */
@@ -67,6 +94,15 @@ export function compareRoundtrip(
   const second = after.blocks.slice(start, afterEnd);
   const coarse = (first.length + 1) * (second.length + 1) > 1_000_000;
   const changes: RoundtripChange[] = [];
+  function compareAligned(beforeBlock: RoundtripBlock, afterBlock: RoundtripBlock) {
+    const details = compareBlockDetails(beforeBlock, afterBlock);
+    if (details.length)
+      changes.push({ kind: "format", before: [beforeBlock], after: [afterBlock], details });
+  }
+
+  for (let index = 0; index < start; index++)
+    compareAligned(before.blocks[index], after.blocks[index]);
+
   let removed: RoundtripBlock[] = [];
   let added: RoundtripBlock[] = [];
   function flush() {
@@ -74,6 +110,8 @@ export function compareRoundtrip(
     const sameCode =
       JSON.stringify(removed.filter((block) => block.code).map((block) => block.text)) ===
       JSON.stringify(added.filter((block) => block.code).map((block) => block.text));
+    const details =
+      removed.length === 1 && added.length === 1 ? compareBlockDetails(removed[0], added[0]) : [];
     changes.push({
       kind: !removed.length
         ? "added"
@@ -84,6 +122,7 @@ export function compareRoundtrip(
             : "changed",
       before: removed,
       after: added,
+      ...(details.length ? { details } : {}),
     });
     removed = [];
     added = [];
@@ -107,6 +146,7 @@ export function compareRoundtrip(
     while (left < first.length || right < second.length) {
       if (left < first.length && right < second.length && key(first[left]) === key(second[right])) {
         flush();
+        compareAligned(first[left], second[right]);
         left++;
         right++;
       } else if (
@@ -119,6 +159,8 @@ export function compareRoundtrip(
     }
   }
   flush();
+  for (let index = 0; index < before.blocks.length - beforeEnd; index++)
+    compareAligned(before.blocks[beforeEnd + index], after.blocks[afterEnd + index]);
   const rich = after.mode === "html";
   return {
     before,

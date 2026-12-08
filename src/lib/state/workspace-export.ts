@@ -1,16 +1,25 @@
 import type { JSONContent } from "@tiptap/core";
 
-import { copyDcHtmlWhenReady, copyPlainText } from "#lib/dc/clipboard.ts";
+import { copyDcHtml, copyDcHtmlWhenReady, copyPlainText } from "#lib/dc/clipboard.ts";
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
+import type { DraftPreferences } from "#lib/editor/draft-storage.ts";
 
 type RenderDocument = (document: JSONContent, options: DcExportOptions) => Promise<string>;
 
 export type WorkspaceCopyState = "idle" | "copied" | "error" | "render-error";
 
+export type PublicationSnapshot = {
+  document: JSONContent;
+  options: DcExportOptions;
+  preferences: DraftPreferences;
+};
+
+export type RenderedPublication = { snapshot: PublicationSnapshot; html: string };
+
 type PreviewRendererOptions = {
   debounceMs: number;
   renderDocument?: RenderDocument;
-  setHtml: (html: string) => void;
+  setOutput: (output: RenderedPublication) => void;
   setIsRendering: (isRendering: boolean) => void;
   setError: (error: string) => void;
 };
@@ -31,8 +40,11 @@ type CopyDcPreviewOptions = CopyStateOptions & {
   setManualHtml: (html: string) => void;
 };
 
-type CopySourceHtmlOptions = CopyStateOptions & {
+type CopyRenderedHtmlOptions = CopyStateOptions & {
   html: string;
+  plainText: string;
+  channel: "preview" | "source";
+  onFailed: () => void;
 };
 
 type CopyPlainTextOptions = CopyStateOptions & {
@@ -129,7 +141,7 @@ export function createCopyFeedbackController() {
 export function createWorkspacePreviewRenderer({
   debounceMs,
   renderDocument = exportDocumentToDcHtml,
-  setHtml,
+  setOutput,
   setIsRendering,
   setError,
 }: PreviewRendererOptions) {
@@ -146,16 +158,16 @@ export function createWorkspacePreviewRenderer({
     setIsRendering(false);
   }
 
-  async function renderForTurn(document: JSONContent, options: DcExportOptions, turn: number) {
+  async function renderForTurn(snapshot: PublicationSnapshot, turn: number) {
     if (turn !== renderTurn) return;
     setError("");
     setIsRendering(true);
 
     try {
-      const nextHtml = await renderDocument(document, options);
+      const html = await renderDocument(snapshot.document, snapshot.options);
 
       if (turn === renderTurn) {
-        setHtml(nextHtml);
+        setOutput({ snapshot, html });
       }
     } catch {
       if (turn === renderTurn) {
@@ -168,19 +180,19 @@ export function createWorkspacePreviewRenderer({
     }
   }
 
-  async function renderPreview(document: JSONContent, options: DcExportOptions) {
+  async function renderPreview(snapshot: PublicationSnapshot) {
     clearScheduledPreviewRender();
-    await renderForTurn(document, options, renderTurn);
+    await renderForTurn(snapshot, renderTurn);
   }
 
-  function schedulePreviewRender(document: JSONContent, options: DcExportOptions) {
+  function schedulePreviewRender(snapshot: PublicationSnapshot) {
     clearScheduledPreviewRender();
     const turn = renderTurn;
     setError("");
     setIsRendering(true);
     previewRenderTimer = setTimeout(() => {
       previewRenderTimer = undefined;
-      void renderForTurn(document, options, turn);
+      void renderForTurn(snapshot, turn);
     }, debounceMs);
   }
 
@@ -242,23 +254,29 @@ export async function copyDcPreview({
   }
 }
 
-export async function copySourceHtml({
+export async function copyRenderedHtml({
   html,
+  plainText,
+  channel,
+  onFailed,
   setState,
   resetDelayMs,
   scheduleReset,
   onCopied,
-}: CopySourceHtmlOptions) {
+}: CopyRenderedHtmlOptions) {
   setState("idle");
 
   try {
-    await copyPlainText(html);
-    onCopied?.(html);
-    setState("copied");
-    scheduleCopiedStateReset({ setState, resetDelayMs, scheduleReset });
+    if (channel === "source") await copyPlainText(html);
+    else await copyDcHtml(html, plainText);
   } catch {
+    onFailed();
     setState("error");
+    return;
   }
+  onCopied?.(html);
+  setState("copied");
+  scheduleCopiedStateReset({ setState, resetDelayMs, scheduleReset });
 }
 
 export async function copyPlainTextWithState({

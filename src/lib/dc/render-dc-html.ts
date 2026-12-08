@@ -83,7 +83,7 @@ function renderLineNumber(
     background,
   );
 
-  return `<span style="${style}">${index + 1}</span>`;
+  return `<span style="${style}" data-dc-code-line-number="">${index + 1}</span>`;
 }
 
 export function renderDcHtml(input: DcRenderInput): string {
@@ -165,7 +165,7 @@ export function renderDcHtml(input: DcRenderInput): string {
     return `<div style="${lineStyle}">${content}</div>`;
   });
 
-  const code = `<div style="${blockStyle}">${renderedLines.join("")}</div>`;
+  const code = `<div style="${blockStyle}" data-dc-code="">${renderedLines.join("")}</div>`;
 
   if (!filename) {
     return code;

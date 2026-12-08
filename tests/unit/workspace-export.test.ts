@@ -7,6 +7,8 @@ import {
   createCopyFeedbackController,
   createCopyTaskController,
   createWorkspacePreviewRenderer,
+  type PublicationSnapshot,
+  type RenderedPublication,
   type WorkspaceCopyState,
   type CopyChannel,
 } from "#lib/state/workspace-export.ts";
@@ -35,6 +37,21 @@ function document(text: string): JSONContent {
   };
 }
 
+function publication(document: JSONContent): PublicationSnapshot {
+  return {
+    document,
+    options,
+    preferences: {
+      ...options,
+      language: "c",
+      selectionFontFamily: options.bodyFontFamily,
+      selectionFontSize: options.bodyFontSize,
+      documentTheme: "lightLecture",
+      structure: "dcTable",
+    },
+  };
+}
+
 function deferred() {
   let resolve!: (value: string) => void;
   let reject!: (reason: Error) => void;
@@ -47,15 +64,16 @@ function deferred() {
 
 function createRenderer() {
   const setHtml = vi.fn<(html: string) => void>();
+  const setOutput = vi.fn<(output: RenderedPublication) => void>((output) => setHtml(output.html));
   const setIsRendering = vi.fn<(isRendering: boolean) => void>();
   const setError = vi.fn<(error: string) => void>();
   const renderer = createWorkspacePreviewRenderer({
     debounceMs: 90,
-    setHtml,
+    setOutput,
     setIsRendering,
     setError,
   });
-  return { renderer, setHtml, setIsRendering, setError };
+  return { renderer, setHtml, setOutput, setIsRendering, setError };
 }
 
 describe("workspace preview render lifecycle", () => {
@@ -76,9 +94,9 @@ describe("workspace preview render lifecycle", () => {
       .mockReturnValueOnce(old.promise)
       .mockResolvedValueOnce("new-html");
     const { renderer, setHtml, setIsRendering } = createRenderer();
-    const oldRender = renderer.renderPreview(document("old"), options);
+    const oldRender = renderer.renderPreview(publication(document("old")));
 
-    renderer.schedulePreviewRender(document("new"), options);
+    renderer.schedulePreviewRender(publication(document("new")));
     old.resolve("old-html");
     await oldRender;
 
@@ -93,7 +111,7 @@ describe("workspace preview render lifecycle", () => {
     const old = deferred();
     vi.mocked(exportDocumentToDcHtml).mockReturnValueOnce(old.promise);
     const { renderer, setHtml, setIsRendering } = createRenderer();
-    const oldRender = renderer.renderPreview(document("old"), options);
+    const oldRender = renderer.renderPreview(publication(document("old")));
 
     renderer.clearScheduledPreviewRender();
     old.resolve("old-html");
@@ -106,15 +124,17 @@ describe("workspace preview render lifecycle", () => {
 
   it("cancels delayed work when an immediate render starts", async () => {
     vi.mocked(exportDocumentToDcHtml).mockResolvedValue("now-html");
-    const { renderer, setHtml } = createRenderer();
+    const { renderer, setHtml, setOutput } = createRenderer();
     const immediateDocument = document("now");
+    const snapshot = publication(immediateDocument);
 
-    renderer.schedulePreviewRender(document("scheduled"), options);
-    await renderer.renderPreview(immediateDocument, options);
+    renderer.schedulePreviewRender(publication(document("scheduled")));
+    await renderer.renderPreview(snapshot);
     await vi.advanceTimersByTimeAsync(90);
 
     expect(exportDocumentToDcHtml).toHaveBeenCalledExactlyOnceWith(immediateDocument, options);
     expect(setHtml).toHaveBeenCalledExactlyOnceWith("now-html");
+    expect(setOutput).toHaveBeenCalledExactlyOnceWith({ snapshot, html: "now-html" });
   });
 
   it("reports queued work as busy and coalesces rapid edits", async () => {
@@ -122,9 +142,9 @@ describe("workspace preview render lifecycle", () => {
     const { renderer, setHtml, setIsRendering } = createRenderer();
     const latestDocument = document("b");
 
-    renderer.schedulePreviewRender(document("a"), options);
+    renderer.schedulePreviewRender(publication(document("a")));
     expect(setIsRendering).toHaveBeenLastCalledWith(true);
-    renderer.schedulePreviewRender(latestDocument, options);
+    renderer.schedulePreviewRender(publication(latestDocument));
     await vi.advanceTimersByTimeAsync(90);
 
     expect(exportDocumentToDcHtml).toHaveBeenCalledExactlyOnceWith(latestDocument, options);
@@ -139,8 +159,8 @@ describe("workspace preview render lifecycle", () => {
       .mockReturnValueOnce(next.promise);
     const { renderer, setHtml } = createRenderer();
 
-    const oldRender = renderer.renderPreview(document("old"), options);
-    const nextRender = renderer.renderPreview(document("new"), options);
+    const oldRender = renderer.renderPreview(publication(document("old")));
+    const nextRender = renderer.renderPreview(publication(document("new")));
     next.resolve("new-html");
     await nextRender;
     old.resolve("old-html");
@@ -155,9 +175,9 @@ describe("workspace preview render lifecycle", () => {
       .mockReturnValueOnce(old.promise)
       .mockResolvedValueOnce("new-html");
     const { renderer, setHtml, setIsRendering } = createRenderer();
-    const oldRender = renderer.renderPreview(document("old"), options);
+    const oldRender = renderer.renderPreview(publication(document("old")));
 
-    renderer.schedulePreviewRender(document("new"), options);
+    renderer.schedulePreviewRender(publication(document("new")));
     old.reject(new Error("old failure"));
     await oldRender;
 
@@ -173,7 +193,7 @@ describe("workspace preview render lifecycle", () => {
       .mockResolvedValueOnce("recovered-html");
     const { renderer, setHtml, setIsRendering, setError } = createRenderer();
 
-    renderer.schedulePreviewRender(document("first"), options);
+    renderer.schedulePreviewRender(publication(document("first")));
     await vi.advanceTimersByTimeAsync(90);
     expect(setHtml).not.toHaveBeenCalled();
     expect(setError).toHaveBeenLastCalledWith(
@@ -181,7 +201,7 @@ describe("workspace preview render lifecycle", () => {
     );
     expect(setIsRendering).toHaveBeenLastCalledWith(false);
 
-    await renderer.renderPreview(document("retry"), options);
+    await renderer.renderPreview(publication(document("retry")));
     expect(setHtml).toHaveBeenCalledExactlyOnceWith("recovered-html");
     expect(setError).toHaveBeenLastCalledWith("");
   });

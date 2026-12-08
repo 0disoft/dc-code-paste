@@ -98,7 +98,7 @@
                     type="button"
                     onclick={workspace.copySourceHtml}
                     data-copy-trigger="source"
-                    disabled={workspace.isCopying || !workspace.html || workspace.isRendering || !!workspace.previewError}
+                    disabled={!workspace.canCopySource}
                 >
                     {#if workspace.activeCopyChannel === "source"}
                         <span class="spin-icon"><Loader2 size={15} aria-hidden="true" /></span>

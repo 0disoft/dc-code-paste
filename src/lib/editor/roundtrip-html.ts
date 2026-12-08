@@ -1,6 +1,7 @@
 import { normalizeEditableLinkHref } from "./link.ts";
 import type {
   RoundtripBlock,
+  RoundtripLink,
   RoundtripList,
   RoundtripRange,
   RoundtripSnapshot,
@@ -94,6 +95,124 @@ function words(text: string) {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function readLink(element: Element): RoundtripLink {
+  const raw = element.getAttribute("href")!.trim();
+  return {
+    label: words(readText(element)),
+    href: /^[a-z][\w+.-]*:/i.test(raw) ? (normalizeEditableLinkHref(raw) ?? raw) : raw,
+  };
+}
+
+type TextFormat = {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  color?: string;
+  background?: string;
+};
+
+function textFormat(element: Element, inherited: TextFormat): TextFormat {
+  const tag = element.tagName;
+  const style = (element as HTMLElement).style;
+  const weight = style?.fontWeight;
+  const slant = style?.fontStyle;
+  const decoration = style?.textDecorationLine || style?.textDecoration;
+  return {
+    bold: weight
+      ? weight === "bold" || weight === "bolder" || Number(weight) >= 600
+      : tag === "B" || tag === "STRONG" || inherited.bold,
+    italic: slant
+      ? /^(italic|oblique)/.test(slant)
+      : tag === "I" || tag === "EM" || inherited.italic,
+    underline: tag === "U" || /\bunderline\b/.test(decoration ?? "") || inherited.underline,
+    strike:
+      tag === "S" ||
+      tag === "DEL" ||
+      tag === "STRIKE" ||
+      /\bline-through\b/.test(decoration ?? "") ||
+      inherited.strike,
+    color: style?.color || inherited.color,
+    background: style?.backgroundColor || inherited.background,
+  };
+}
+
+function blockDetails(container: Node, nodes: Node[], excluded?: Set<Node>) {
+  const initial = container.nodeType === 1 ? textFormat(container as Element, {}) : {};
+  const pending = nodes.map((node) => ({ node, format: initial })).reverse();
+  const links: RoundtripLink[] = [];
+  const formatting: { start: number; end: number; key: string }[] = [];
+  let offset = 0;
+  while (pending.length) {
+    const { node, format } = pending.pop()!;
+    if (excluded?.has(node)) continue;
+    if (node.nodeType === 3) {
+      const size = (node.textContent ?? "").replace(/\s/g, "").length;
+      if (!size) continue;
+      const key = [
+        format.bold ? "b" : "",
+        format.italic ? "i" : "",
+        format.underline ? "u" : "",
+        format.strike ? "s" : "",
+        format.color ?? "",
+        format.background ?? "",
+      ].join("|");
+      if (key !== "|||||") {
+        const last = formatting.at(-1);
+        if (last?.key === key && last.end === offset) last.end += size;
+        else formatting.push({ start: offset, end: offset + size, key });
+      }
+      offset += size;
+    } else if (node.nodeType === 1) {
+      const element = node as Element;
+      if (element.matches("a[href]")) links.push(readLink(element));
+      const nextFormat = textFormat(element, format);
+      for (const child of Array.from(node.childNodes).reverse())
+        pending.push({ node: child, format: nextFormat });
+    }
+  }
+  return { links, formatting: JSON.stringify(formatting) };
+}
+
+function dcCodeRows(element: Element) {
+  if (element.tagName !== "DIV") return;
+  const rows = Array.from(element.children);
+  if (!rows.length || !rows.every((row) => row.tagName === "DIV")) return;
+  if (element.hasAttribute("data-dc-code")) return rows;
+  // Older copies and pasted markup may only retain the inline code font and row layout.
+  const font = (element as HTMLElement).style.fontFamily.toLowerCase();
+  if (
+    font.includes("cascadia mono") &&
+    font.includes("d2coding") &&
+    rows.every((row) => !row.querySelector(selector))
+  )
+    return rows;
+}
+
+function readCodeBlock(element: Element, rows = dcCodeRows(element)) {
+  const excluded = new Set<Node>();
+  const text = rows
+    ? rows
+        .map((row) => {
+          const first = row.firstElementChild as HTMLElement | null;
+          if (
+            first?.tagName === "SPAN" &&
+            /^\d+$/.test(first.textContent ?? "") &&
+            (first.hasAttribute("data-dc-code-line-number") ||
+              (first.style.whiteSpace === "pre" &&
+                first.style.getPropertyValue("user-select") === "none"))
+          )
+            excluded.add(first);
+          const text = readText(row, excluded, true);
+          return text === "\u00a0" && Array.from(row.children).every((child) => excluded.has(child))
+            ? ""
+            : text;
+        })
+        .join("\n")
+    : readText(element, excluded, true);
+  return { text: text.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " "), excluded };
+}
+
 function parse(html: string) {
   if (!html.trim()) throw new Error("붙여넣은 내용이 없습니다.");
   if (html.length > maxRoundtripHtmlChars)
@@ -157,6 +276,9 @@ export function roundtripHtmlSnapshot(html: string): RoundtripSnapshot {
     }
   }
   candidates.forEach((candidate) => listContainers.add(candidate.element));
+  const listItems = new WeakMap<Node, { ordered: boolean; marker: string }>();
+  for (const { ordered, markers, items } of candidates)
+    items.forEach((item, index) => listItems.set(item, { ordered, marker: markers[index] }));
   const lists: RoundtripList[] = candidates.map((candidate) => ({
     ordered: candidate.ordered,
     markers: candidate.markers,
@@ -164,13 +286,29 @@ export function roundtripHtmlSnapshot(html: string): RoundtripSnapshot {
   }));
   const blocks: RoundtripBlock[] = [];
   let length = 0;
-  function add(text: string, code: boolean, range: RoundtripRange) {
-    text = code ? text.replace(/\r\n?/g, "\n") : words(text);
+  function add(
+    text: string,
+    code: boolean,
+    range: RoundtripRange,
+    container: Node,
+    nodes: Node[],
+    excluded?: Set<Node>,
+  ) {
+    if (!code) text = words(text);
     if (!text.trim()) return;
     length += text.length;
     if (blocks.length >= maxRoundtripBlocks || length > 200_000)
       throw new Error("비교할 본문이 너무 깁니다. 더 작은 구간으로 가져와 주세요.");
-    blocks.push({ index: blocks.length, text, code, range });
+    let list: { ordered: boolean; marker: string } | undefined;
+    for (let ancestor: Node | null = container; ancestor && !list; ancestor = ancestor.parentNode)
+      list = listItems.get(ancestor);
+    blocks.push({
+      index: blocks.length,
+      text,
+      code,
+      range,
+      details: { ...blockDetails(container, nodes, excluded), list },
+    });
   }
   function collect(container: Node, path: number[], depth: number) {
     if (depth > 80)
@@ -178,29 +316,33 @@ export function roundtripHtmlSnapshot(html: string): RoundtripSnapshot {
     if (markerCells.has(container)) return;
     const element = container.nodeType === 1 ? (container as Element) : undefined;
     if (element && ignored(element)) return;
-    if (element?.tagName === "PRE") {
-      add(readText(container, undefined, true), true, {
-        path,
-        start: 0,
-        end: container.childNodes.length,
-      });
+    const children = Array.from(container.childNodes);
+    const codeRows = element ? dcCodeRows(element) : undefined;
+    if (element && (element.tagName === "PRE" || codeRows)) {
+      const { text, excluded } = readCodeBlock(element, codeRows);
+      add(text, true, { path, start: 0, end: children.length }, container, children, excluded);
       return;
     }
     if (element && blockTags.has(element.tagName) && !element.querySelector(selector)) {
-      add(readText(container), false, { path, start: 0, end: container.childNodes.length });
+      add(
+        readText(container),
+        false,
+        { path, start: 0, end: children.length },
+        container,
+        children,
+      );
       return;
     }
-    const children = Array.from(container.childNodes);
     let start = -1;
     function flush(end: number) {
       if (start < 0) return;
+      const inline = children.slice(start, end);
       add(
-        children
-          .slice(start, end)
-          .map((child) => readText(child))
-          .join(""),
+        inline.map((child) => readText(child)).join(""),
         false,
         { path, start, end },
+        container,
+        inline,
       );
       start = -1;
     }
@@ -214,13 +356,7 @@ export function roundtripHtmlSnapshot(html: string): RoundtripSnapshot {
     flush(children.length);
   }
   collect(root, [], 0);
-  const links = Array.from(root.querySelectorAll("a[href]")).map((element) => {
-    const raw = element.getAttribute("href")!.trim();
-    return {
-      label: words(readText(element)),
-      href: /^[a-z][\w+.-]*:/i.test(raw) ? (normalizeEditableLinkHref(raw) ?? raw) : raw,
-    };
-  });
+  const links = Array.from(root.querySelectorAll("a[href]"), readLink);
   const styles = Array.from(root.querySelectorAll("[style]"))
     .map((element) =>
       Array.from((element as HTMLElement).style)
@@ -253,13 +389,37 @@ export function roundtripOriginalFragment(html: string, block: RoundtripBlock) {
   Array.from(container.childNodes)
     .slice(block.range.start, block.range.end)
     .forEach((child) => copy.appendChild(child.cloneNode(true)));
-  const text = block.code
-    ? readText(copy, undefined, true).replace(/\r\n?/g, "\n")
-    : words(readText(copy));
+  const text =
+    block.code && copy.nodeType === 1 ? readCodeBlock(copy as Element).text : words(readText(copy));
   if (text !== block.text) throw new Error("복사 기록의 구간이 바뀌었습니다. 다시 비교해 주세요.");
   let fragment = copy;
-  for (let parent = container.parentNode; parent && parent !== root; parent = parent.parentNode) {
+  let list = block.details?.list;
+  for (
+    let child = container, parent = child.parentNode;
+    parent && parent !== root;
+    child = parent, parent = parent.parentNode
+  ) {
     const wrapper = parent.cloneNode(false);
+    if (list && parent.nodeType === 1) {
+      const parentElement = parent as Element;
+      if (parentElement.tagName === "OL" || parentElement.tagName === "UL") {
+        if (parentElement.tagName === "OL" && list.ordered)
+          (wrapper as Element).setAttribute("start", list.marker.slice(0, -1));
+        list = undefined;
+      }
+      const markerCell =
+        parentElement.tagName === "TR" &&
+        parentElement.children.length === 2 &&
+        parentElement.children[1] === child &&
+        parentElement.firstElementChild;
+      if (list && markerCell) {
+        const marker = words(readText(markerCell));
+        if (list.ordered ? marker === list.marker : /^[•▪●◦‣]$/.test(marker)) {
+          wrapper.appendChild(markerCell.cloneNode(true));
+          list = undefined;
+        }
+      }
+    }
     wrapper.appendChild(fragment);
     fragment = wrapper;
   }
@@ -303,6 +463,8 @@ export function roundtripOriginalFragment(html: string, block: RoundtripBlock) {
     "cellpadding",
     "cellspacing",
     "border",
+    "data-dc-code",
+    "data-dc-code-line-number",
   ]);
   const safeStyles = new Set([
     "color",

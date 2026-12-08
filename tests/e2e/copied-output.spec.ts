@@ -194,6 +194,74 @@ test("replays a source copy as the exact plain HTML instead of formatted content
   expect(await page.evaluate(() => (window as CapturedClipboard).copiedHtml)).toBe("");
 });
 
+test("keeps the source, fallback file and restored draft together when editing during a failed write", async ({
+  page,
+}) => {
+  await captureClipboard(page);
+  await page.goto("./");
+  const editor = page.locator(".article-editor");
+  await expect(editor).toContainText("DC-CODE-PASTE");
+  await applyMarkdown(page, "기록할 첫 문장\n\n```fairyc\nfn i32 first() { return 1; }\n```");
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
+  const source = page.getByLabel("복사용 HTML 원문", { exact: true });
+  await expect(source).toHaveValue(/기록할 첫 문장/);
+  const firstHtml = await source.inputValue();
+  await page.evaluate(() => {
+    const captured = window as CapturedClipboard & { rejectFirstCopy?: () => void };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          await new Promise<void>((_resolve, reject) => {
+            captured.rejectFirstCopy = () => reject(new Error("blocked"));
+            captured.copiedText = text;
+          });
+        },
+      },
+    });
+  });
+  await page.getByRole("button", { name: "원문 복사", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as CapturedClipboard).copiedText))
+    .toBe(firstHtml);
+  await applyMarkdown(page, "복사 중에 편집한 다음 글");
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
+  await expect(source).toHaveValue(/복사 중에 편집한 다음 글/);
+  await page.evaluate(() => {
+    (window as CapturedClipboard & { rejectFirstCopy: () => void }).rejectFirstCopy();
+  });
+  const recovery = page.getByRole("dialog", { name: "자동 복사가 막혔습니다", exact: true });
+  await expect(recovery.getByLabel("수동 복사용 HTML 원문")).toHaveValue(firstHtml);
+  expect(await page.evaluate((key) => localStorage.getItem(key), outputKey)).toBeNull();
+  const downloading = page.waitForEvent("download");
+  await recovery.getByRole("button", { name: "HTML 파일 저장", exact: true }).click();
+  expect(await readFile((await (await downloading).path())!, "utf8")).toContain(firstHtml);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          (window as CapturedClipboard).copiedText = value;
+        },
+      },
+    });
+  });
+  await recovery.getByRole("button", { name: "다시 복사", exact: true }).click();
+  await expect(recovery).not.toBeVisible();
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), outputKey))
+    .not.toBeNull();
+  const output = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), outputKey);
+  expect(output.html).toBe(firstHtml);
+  expect(output.plainText).toContain("기록할 첫 문장");
+  expect(JSON.stringify(output.draft.document)).toContain("기록할 첫 문장");
+  expect(JSON.stringify(output.draft.document)).not.toContain("복사 중에 편집한 다음 글");
+  expect(await page.evaluate(() => (window as CapturedClipboard).copiedText)).toBe(firstHtml);
+  await expect(editor).toContainText("복사 중에 편집한 다음 글");
+});
+
 test("does not report a newer cross-tab record as recopied while an older write finishes", async ({
   page,
   context,
