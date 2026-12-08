@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown, reviewMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -27,7 +28,7 @@ for (const mobile of [false, true]) {
     }, markdown);
     await expect.poll(async () => (await readActiveDraft(page))?.markdownDraft).toBe(markdown);
     const history = await readWorkspaceRaw(page, "history");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewMarkdown(page);
     await expect(page.getByRole("alert")).toContainText("문서 구조가 보관 한도를 넘었습니다");
     await expect(page.getByLabel("Markdown 원문")).toHaveValue(markdown);
     expect(await editor.textContent()).toBe(originalText);
@@ -49,7 +50,7 @@ for (const mobile of [false, true]) {
     await openTool(page, "Markdown");
     await expect(page.getByLabel("Markdown 원문")).toHaveValue(markdown);
     await page.getByLabel("Markdown 원문").fill("# 나눠서 적용한 글\n\n짧은 본문");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(editor).toContainText("나눠서 적용한 글");
     await expect(page.getByLabel("Markdown 원문")).toHaveCount(0);
     await expect(page.locator(".topbar-status")).toContainText("저장됨");

@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 async function selectParagraph(page: Page, index: number) {
@@ -22,7 +23,7 @@ for (const mobile of [false, true]) {
       .fill(
         "# 읽는 순서\n\n**먼저 등장한 주장**\n\n이어지는 설명\n\n숨겨 놓은 근거\n\n마지막 문장",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await selectParagraph(page, 0);
     await page
       .getByRole("toolbar", { name: "선택한 글자 도구", exact: true })

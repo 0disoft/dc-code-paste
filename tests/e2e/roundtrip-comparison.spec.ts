@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw, readDraftCopy } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -44,7 +45,7 @@ async function markdown(page: Page, text: string) {
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문", { exact: true }).fill(text);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.getByLabel("Markdown 원문", { exact: true })).toHaveCount(0);
 }
 

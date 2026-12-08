@@ -20,6 +20,7 @@
     import ThoughtFragmentsDialog from "#lib/components/ThoughtFragmentsDialog.svelte";
     import ReadingExperiment from "#lib/components/ReadingExperiment.svelte";
     import { relationFreeDocument } from "#lib/editor/relation-free-document.ts";
+    import type { MarkdownApplyMode } from "#lib/editor/markdown-import-validation.ts";
 
     type WorkspaceView = "editor" | "preview";
 
@@ -32,6 +33,7 @@
     let focusMode = $state(false);
     let readingMode = $state(false);
     let readingOpened = $state(false);
+    let readingNotesRequest = $state(0);
     let writingPurposeOpen = $state(false);
     let writingPurposeReturnFocus: HTMLElement | undefined;
     let thoughtFragmentsOpen = $state(false);
@@ -40,9 +42,11 @@
     const fragmentsDocked = $derived(thoughtFragmentsOpen && thoughtFragmentsDockPreference && !compact);
     let thoughtFragmentsReturnFocus: HTMLElement | undefined;
     let readingReturnPosition: (() => void) | undefined;
+    let railReturn: (() => void) | undefined;
     const drawerMode = $derived(compact || focusMode || readingMode);
     let sourceRequest = $state(0);
     let relationRequest = $state(0);
+    let reviewRequest = $state(0);
     let relationReviewId = $state<string>();
     const relationReview = $derived(workspace.sentenceRelations.find((entry) => entry.relation.id === relationReviewId));
     let readingNoteReviewId = $state<string>();
@@ -64,8 +68,7 @@
         const target = writingPurposeReturnFocus;
         writingPurposeReturnFocus = undefined;
         await tick();
-        if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
-        else document.querySelector<HTMLButtonElement>('[aria-label="더보기 메뉴"]')?.focus({ preventScroll: true });
+        focusWithoutScroll(target, '[aria-label="더보기 메뉴"]');
     }
 
     function openThoughtFragments() {
@@ -111,8 +114,7 @@
         await tick();
         const editor = workspace.editor;
         if (editor && target === editor.view.dom) editor.view.focus();
-        else if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
-        else document.querySelector<HTMLButtonElement>('[aria-label="더보기 메뉴"]')?.focus({ preventScroll: true });
+        else focusWithoutScroll(target, '[aria-label="더보기 메뉴"]');
     }
 
     async function afterThoughtFragmentInserted() {
@@ -132,9 +134,10 @@
         workspace.thoughtFragments.navigate(id);
     }
 
-    async function startReading() {
+    async function startReading(showNotes = false) {
         if (workspace.editorMountState !== "ready") return;
         readingReturnPosition = captureCanvasPosition();
+        if (showNotes) readingNotesRequest += 1;
         readingOpened = true;
         readingMode = true;
         closeRails();
@@ -151,9 +154,7 @@
         readingReturnPosition = undefined;
         readingMode = false;
         await tick();
-        if (activeWorkspaceView === "editor") workspace.editor?.view.focus();
-        else document.querySelector<HTMLButtonElement>(".topbar-preview")?.focus({ preventScroll: true });
-        restore?.();
+        restoreCanvas(restore);
     }
 
     async function onReadingNoteNavigate(anchor: RelationAnchor, noteId: string) {
@@ -169,8 +170,7 @@
         const restorePosition = captureCanvasPosition();
         readingNoteReviewId = undefined;
         await tick();
-        workspace.editor?.view.focus();
-        restorePosition();
+        restoreCanvas(restorePosition);
     }
 
     $effect(() => {
@@ -197,36 +197,43 @@
         readingNoteReviewId = undefined;
         await tick();
         if (relationReviewId !== id) return;
-        document.getElementById("sentence-relation-review")?.focus({ preventScroll: true });
-        restorePosition();
+        restoreCanvas(restorePosition, document.getElementById("sentence-relation-review"));
     }
 
     async function closeRelationReview() {
         const restorePosition = captureCanvasPosition();
         relationReviewId = undefined;
         await tick();
-        workspace.editor?.view.focus();
-        restorePosition();
+        restoreCanvas(restorePosition);
     }
 
-    async function onSourceRequest() {
-        dismissFragmentsForSettings();
-        selectWorkspaceView("editor");
-        leftRailOpen = false;
-        rightRailOpen = true;
-        sourceRequest++;
-        await tick();
-        document.getElementById("sentence-source-href")?.focus();
+    function onSourceRequest() {
+        return openReview("source");
     }
 
-    async function onRelationRequest() {
+    function onRelationRequest() {
+        return openReview("relation");
+    }
+
+    async function openReview(section: "overview" | "source" | "relation") {
+        const restore = captureCanvasPosition();
+        const returnTarget = section === "overview" ? '[aria-label="더보기 메뉴"]' : undefined;
+        railReturn = () => restoreCanvas(restore, returnTarget ? document.querySelector(returnTarget) : undefined);
         dismissFragmentsForSettings();
         selectWorkspaceView("editor");
+        workspace.closeTransientPanels();
         leftRailOpen = false;
         rightRailOpen = true;
-        relationRequest++;
+        const target = section === "source" ? "sentence-source-href" : section === "relation" ? "sentence-relation-kind" : "review-tab";
+        if (section === "source") sourceRequest += 1;
+        else if (section === "relation") relationRequest += 1;
+        else reviewRequest += 1;
         await tick();
-        document.getElementById("sentence-relation-kind")?.focus();
+        if (!rightRailOpen) return;
+        const control = document.getElementById(target);
+        // The opened rail can scroll to a form while the article keeps its position.
+        (control ?? document.getElementById("review-tab"))?.focus();
+        restore();
     }
 
     async function onRelationNavigate(anchor: RelationAnchor) {
@@ -268,6 +275,7 @@
             readingNoteReviewId = undefined;
             readingMode = false;
             readingOpened = false;
+            readingNotesRequest = 0;
             writingPurposeOpen = false;
             writingPurposeReturnFocus = undefined;
             thoughtFragmentsOpen = false;
@@ -298,11 +306,20 @@
     async function toggleRail(side: "left" | "right") {
         if (side === "right") dismissFragmentsForSettings();
         const opening = side === "left" ? !leftRailOpen : !rightRailOpen;
+        if (!opening && drawerMode) return dismissRail();
+        const restore = drawerMode && opening ? captureCanvasPosition() : undefined;
+        if (restore) {
+            const label = side === "left" ? "블록 삽입 패널" : "블록 설정 패널";
+            railReturn = () => restoreCanvas(restore, document.querySelector(`button[aria-label="${label}"]`));
+        }
         leftRailOpen = side === "left" && opening;
         rightRailOpen = side === "right" && opening;
         if (opening && drawerMode) {
             await tick();
-            document.querySelector<HTMLElement>(`${side === "left" ? "#block-rail" : "#inspector-rail"} button`)?.focus();
+            if (side === "left" ? !leftRailOpen : !rightRailOpen) return;
+            const id = side === "left" ? "block-rail" : "inspector-rail";
+            focusWithoutScroll(document.querySelector(`#${id} [role="tab"][aria-selected="true"]`) ?? document.querySelector(`#${id} button`));
+            restore?.();
         }
     }
 
@@ -345,6 +362,21 @@
     function closeRails() {
         leftRailOpen = false;
         rightRailOpen = false;
+        railReturn = undefined;
+    }
+
+    function focusWithoutScroll(target?: HTMLElement | null, fallback?: string) {
+        const element = target?.isConnected && target.getClientRects().length
+            ? target
+            : fallback ? document.querySelector<HTMLElement>(fallback) : undefined;
+        element?.focus({ preventScroll: true });
+    }
+
+    function restoreCanvas(restore?: () => void, target?: HTMLElement | null) {
+        if (target) focusWithoutScroll(target);
+        else if (activeWorkspaceView === "editor") workspace.editor?.view.focus();
+        else focusWithoutScroll(undefined, ".topbar-preview");
+        restore?.();
     }
 
     function captureCanvasPosition() {
@@ -357,7 +389,7 @@
         let position: number | undefined;
         let offset: number | undefined;
         let anchor: HTMLElement | undefined;
-        if (activeWorkspaceView === "editor" && current && !current.isDestroyed) {
+        if (current && !current.isDestroyed && scroller.contains(current.view.dom)) {
             const selected = current.view.coordsAtPos(current.state.selection.from);
             if (selected.top >= bounds.top && selected.bottom <= bounds.bottom) position = current.state.selection.from;
             else {
@@ -367,7 +399,7 @@
             if (position !== undefined) offset = current.view.coordsAtPos(position).top - bounds.top;
         } else {
             const blocks = "p, h1, h2, h3, pre, li, td";
-            anchor = Array.from(scroller.querySelectorAll<HTMLElement>(`.preview-surface :is(${blocks}), .emphasis-review .passage-text`))
+            anchor = Array.from(scroller.querySelectorAll<HTMLElement>(`.preview-surface :is(${blocks}), .reading-unit :is(${blocks}), .emphasis-review .passage-text`))
                 .find((element) => element.textContent?.trim() && !element.querySelector(blocks) && element.getBoundingClientRect().bottom > bounds.top && element.getBoundingClientRect().top < bounds.bottom);
             if (anchor) offset = anchor.getBoundingClientRect().top - bounds.top;
         }
@@ -395,16 +427,35 @@
         }
         await tick();
         if (focusMode !== next) return;
-        if (activeWorkspaceView === "editor") workspace.editor?.view.focus();
-        else document.querySelector<HTMLButtonElement>(".topbar-preview")?.focus({ preventScroll: true });
-        restorePosition();
+        restoreCanvas(restorePosition);
     }
 
     async function dismissRail() {
         const label = leftRailOpen ? "블록 삽입 패널" : "블록 설정 패널";
+        const returnToCanvas = railReturn;
         closeRails();
         await tick();
-        document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.focus({ preventScroll: true });
+        if (leftRailOpen || rightRailOpen) return;
+        if (returnToCanvas) returnToCanvas();
+        else focusWithoutScroll(undefined, `button[aria-label="${label}"]`);
+    }
+
+    async function closeMarkdown() {
+        const restore = captureCanvasPosition();
+        workspace.isMarkdownPanelOpen = false;
+        await tick();
+        restoreCanvas(restore, document.querySelector('[aria-label="더보기 메뉴"]'));
+    }
+
+    async function afterMarkdownApplied(mode: MarkdownApplyMode) {
+        if (mode !== "append") return;
+        selectWorkspaceView("editor");
+        await tick();
+        const editor = workspace.editor;
+        if (editor && !workspace.isMarkdownPanelOpen) {
+            editor.view.focus();
+            editor.view.dispatch(editor.state.tr.scrollIntoView());
+        }
     }
 
     function handleWindowKeydown(event: KeyboardEvent) {
@@ -415,7 +466,7 @@
         } else if (event.key === "Tab") {
             const rail = document.getElementById(leftRailOpen ? "block-rail" : "inspector-rail");
             const targets = Array.from(rail?.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), a[href]:not([tabindex="-1"]), summary, [tabindex="0"]',
+                'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), a[href]:not([tabindex="-1"]), summary, [tabindex="0"]',
             ) ?? []).filter((element) => {
                 const closed = element.closest("details:not([open])");
                 return element.getClientRects().length > 0 && (!closed || closed.querySelector(":scope > summary") === element);
@@ -449,10 +500,11 @@
         {focusMode}
         onToggleFocusMode={toggleFocusMode}
         {readingMode}
-        onStartReading={startReading}
+        onStartReading={() => startReading()}
         onEndReading={endReading}
         onEditPurpose={openWritingPurpose}
         onOpenThoughtFragments={openThoughtFragments}
+        onOpenReview={() => openReview("overview")}
     />
 
     {#if drawerMode && (leftRailOpen || rightRailOpen)}
@@ -559,22 +611,14 @@
                     {/if}
 
                     {#if workspace.isMarkdownPanelOpen}
-                        <MarkdownPanel
-                            bind:markdownDraft={workspace.markdownDraft}
-                            markdownImportState={workspace.markdownImportState}
-                            markdownImportStateLabel={workspace.markdownImportStateLabel}
-                            onimport={workspace.importMarkdownDraft}
-                            onclear={workspace.clearMarkdownDraft}
-                            onclose={() => (workspace.isMarkdownPanelOpen = false)}
-                            oninput={workspace.resetMarkdownImportState}
-                        />
+                        <MarkdownPanel onclose={closeMarkdown} onapplied={afterMarkdownApplied} />
                     {/if}
                 </div>
             {/if}
 
-            <EditorCanvas hidden={readingMode || activeWorkspaceView !== "editor"} {onSourceRequest} {onRelationRequest} onStoreThoughtFragment={storeSelectedThoughtFragment} {relationReview} {readingNoteReview} onReadingNoteClose={closeReadingNoteReview} onRead={startReading} onEditPurpose={openWritingPurpose} {onRelationNavigate} onReviewClose={closeRelationReview} layoutRevision={(focusMode ? 1 : 0) + (relationReview ? 2 : 0) + (readingNoteReview ? 4 : 0) + (fragmentsDocked ? 8 : 0)} />
+            <EditorCanvas hidden={readingMode || activeWorkspaceView !== "editor"} {onSourceRequest} {onRelationRequest} onStoreThoughtFragment={storeSelectedThoughtFragment} {relationReview} {readingNoteReview} onReadingNoteClose={closeReadingNoteReview} onRead={() => startReading()} onEditPurpose={openWritingPurpose} {onRelationNavigate} onReviewClose={closeRelationReview} layoutRevision={(focusMode ? 1 : 0) + (relationReview ? 2 : 0) + (readingNoteReview ? 4 : 0) + (fragmentsDocked ? 8 : 0)} />
             <PreviewCanvas hidden={readingMode || activeWorkspaceView !== "preview"} {onEmphasisNavigate} />
-            {#if readingOpened}<ReadingExperiment hidden={!readingMode} onExit={endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />{/if}
+            {#if readingOpened}<ReadingExperiment hidden={!readingMode} notesRequest={readingNotesRequest} onExit={endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />{/if}
 
             {#if workspace.codeLineContextMenu}
                 <div
@@ -606,7 +650,7 @@
             {/if}
         </section>
 
-        <InspectorPanel open={rightRailOpen && !fragmentsDocked} compact={drawerMode || fragmentsDocked} {sourceRequest} {relationRequest} {onSourceNavigate} {onRelationNavigate} {onRelationCompare} onBlockAction={onInspectorBlockAction} />
+        <InspectorPanel open={rightRailOpen && !fragmentsDocked} compact={drawerMode || fragmentsDocked} {sourceRequest} {relationRequest} {reviewRequest} {onSourceNavigate} {onRelationNavigate} {onRelationCompare} onBlockAction={onInspectorBlockAction} onReadingNotes={() => startReading(true)} />
         <ThoughtFragmentsDialog open={thoughtFragmentsOpen} selectionStored={thoughtSelectionStored} dockAvailable={!compact} docked={fragmentsDocked} onToggleDock={toggleThoughtFragmentsDock} onClose={closeThoughtFragments} onInserted={afterThoughtFragmentInserted} onNavigate={onThoughtFragmentNavigate} />
     </div>
 

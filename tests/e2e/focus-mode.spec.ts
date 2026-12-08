@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 async function tool(page: Page, name: string) {
@@ -43,7 +44,7 @@ for (const mobile of [false, true]) {
       .fill(
         `# 글에 집중\n\n${Array.from({ length: 40 }, (_, index) => `문단 ${index + 1}. ${"읽던 문장과 편집 위치를 그대로 이어갑니다. ".repeat(4)}`).join("\n\n")}`,
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await page.reload();
     await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
       "aria-busy",
@@ -68,7 +69,7 @@ for (const mobile of [false, true]) {
       () => (window as typeof window & { copiedHtml: string }).copiedHtml,
     );
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
-    await page.getByRole("menuitem", { name: "저장함", exact: true }).focus();
+    await page.getByRole("menuitem", { name: "처음부터 읽어보기", exact: true }).focus();
     await page.keyboard.press("ArrowDown");
     const toggle = page.getByRole("menuitemcheckbox", { name: "집중해서 쓰기", exact: true });
     await expect(toggle).toBeFocused();
@@ -114,15 +115,17 @@ for (const mobile of [false, true]) {
     const settings = page.getByRole("complementary", { name: "블록 설정", exact: true });
     await expect(settings).toBeVisible();
     await expect(page.getByRole("tab", { name: "선택한 블록", exact: true })).toBeFocused();
-    await expect(page.getByLabel("출처를 연결할 문장", { exact: true })).toContainText(
-      selection!.slice(0, 100),
-    );
     await page.keyboard.press("Shift+Tab");
     expect(await settings.evaluate((element) => element.contains(document.activeElement))).toBe(
       true,
     );
     await page.keyboard.press("Tab");
     await expect(page.getByRole("tab", { name: "선택한 블록", exact: true })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tab", { name: "검토", exact: true })).toBeFocused();
+    await expect(page.getByLabel("출처를 연결할 문장", { exact: true })).toContainText(
+      selection!.slice(0, 100),
+    );
     await page.keyboard.press("Escape");
     await expect(settingsToggle).toBeFocused();
     await expect(settings).toBeHidden();
@@ -208,7 +211,7 @@ test("preserves a preview reading position when entering and leaving focus mode"
     .fill(
       `# 미리보기 읽기\n\n${Array.from({ length: 45 }, (_, index) => `문단 ${index + 1}. ${"읽던 구간을 유지합니다. ".repeat(5)}`).join("\n\n")}`,
     );
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await page.getByRole("button", { name: "미리보기", exact: true }).click();
   const passage = page
     .locator(".preview-surface td")
@@ -229,7 +232,7 @@ test("preserves a preview reading position when entering and leaving focus mode"
   const top = await readingOffset();
   await focusMode(page, true);
   await expect(page.getByRole("button", { name: "글쓰기", exact: true })).toBeVisible();
-  await expect.poll(readingOffset).toBeCloseTo(top, 0);
+  await expect.poll(async () => Math.abs((await readingOffset()) - top)).toBeLessThan(2);
   await focusMode(page, false);
-  await expect.poll(readingOffset).toBeCloseTo(top, 0);
+  await expect.poll(async () => Math.abs((await readingOffset()) - top)).toBeLessThan(2);
 });

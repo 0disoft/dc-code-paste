@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readActiveDraft, seedDraftContent } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -22,7 +23,7 @@ async function setup(page: Page) {
   await page
     .getByLabel("Markdown 원문")
     .fill("# 생각을 담는 글\n\n**[원래 문장](https://example.com/source)**\n\n뒷 문장");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
   await page.reload();
   await expect(page.locator(".article-editor")).toContainText("생각을 담는 글");
@@ -366,7 +367,7 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill("# 교체한 글\n\n새 문서 본문");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(page.locator(".article-editor")).toContainText("새 문서 본문");
     await page.getByRole("button", { name: "실행 취소", exact: true }).click();
     await openFragments(page);

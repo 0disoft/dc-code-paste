@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 test("keeps exported layout wrappers out of pasted data tables", async ({ page }) => {
@@ -9,7 +10,7 @@ test("keeps exported layout wrappers out of pasted data tables", async ({ page }
   await page
     .getByLabel("Markdown 원문")
     .fill("# 글 제목\n\n앞 문단\n\n| 항목 | 값 |\n| --- | --- |\n| 수입 | 100 |\n\n뒤 문단");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
   const source = page.getByLabel("복사용 HTML 원문", { exact: true });
@@ -18,7 +19,7 @@ test("keeps exported layout wrappers out of pasted data tables", async ({ page }
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("다시 붙일 곳");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(editor).toBeFocused();
   await page.keyboard.press("Control+a");
   await editor.evaluate((element, source) => {
@@ -45,7 +46,7 @@ test("keeps layout text around a nested data table and expands row spans to the 
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("표를 붙일 곳");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(editor).toBeFocused();
   await page.keyboard.press("Control+a");
   await editor.evaluate((element) => {
@@ -79,7 +80,7 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill("표를 붙일 곳");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(editor).toBeFocused();
     await page.keyboard.press("Control+a");
     await editor.evaluate((element) => {

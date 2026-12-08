@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -15,11 +16,11 @@ for (const mobile of [false, true]) {
       .fill(
         "# 문장과 자료\n\n**첫 문장의 주장**을 설명합니다.\n\n둘째 문장에 다른 근거를 붙입니다.\n\n:::references\n- [공식 자료](https://example.com/evidence)\n- [다른 자료](https://example.com/other)\n:::",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     const original = await editor.textContent();
     const paragraphs = editor.locator(":scope > p");
-    const form = page.getByRole("region", { name: "문장 출처", exact: true });
-    const picker = form.getByLabel("이 글의 자료에서 선택", { exact: true });
+    const form = page.locator('[aria-label="문장 출처"]');
+    const picker = form.locator('select[aria-label="이 글의 자료에서 선택"]');
     const excerpt = form.getByLabel("근거 원문", { exact: false });
     const evidenceHref = "https://example.com/evidence";
     async function selectSentence(index: number) {
@@ -44,7 +45,7 @@ for (const mobile of [false, true]) {
     }
     async function showCatalog() {
       if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
-      await page.getByRole("tab", { name: "전체 글", exact: true }).click();
+      await page.getByRole("tab", { name: "검토", exact: true }).click();
     }
     await selectSentence(0);
     await picker.selectOption(evidenceHref);

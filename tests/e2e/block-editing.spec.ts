@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 test("keeps the duplicated summary editable after moving it", async ({ page }) => {
@@ -58,7 +59,7 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill("앞 문단\n\n선택 문단\n\n뒤 문단");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await editor.locator("p").nth(1).click();
     if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
     await page.getByRole("button", { name: "블록 복제", exact: true }).click();

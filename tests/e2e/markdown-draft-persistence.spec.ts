@@ -96,6 +96,10 @@ test("persists AI output before applying it without saving credentials or reques
   await page.getByRole("textbox", { name: "요청", exact: true }).fill("PRIVATE_REQUEST_NOT_SAVED");
   await page.getByRole("button", { name: "AI 글 생성하기", exact: true }).click();
   await expect(page.getByLabel("Markdown 원문")).toHaveValue(generatedMarkdown);
+  await expect(page.getByRole("region", { name: "가져올 문서 미리보기" })).toContainText(
+    "생성 원고",
+  );
+  await expect(page.locator(".article-editor")).not.toContainText("PRIVATE_UNAPPLIED_AI");
   await expect.poll(() => storedMarkdown(page)).toBe(generatedMarkdown);
   const raw = await readWorkspaceRaw(page, "content");
   expect(raw).not.toContain("sk-or-v1-private-persistence-test");

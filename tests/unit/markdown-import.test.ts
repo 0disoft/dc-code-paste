@@ -1,11 +1,57 @@
 import { describe, expect, it } from "vitest";
 import {
-  hasUnclosedCustomBlock,
   parseMarkdownInline,
   parseMarkdownToDocument,
+  reviewMarkdownImport,
 } from "../../src/lib/editor/markdown-import";
 
 describe("markdown import", () => {
+  it("reports original line numbers inside quotes and callouts without treating code as Markdown", () => {
+    const source = [
+      "# 진단",
+      "",
+      "> :::tip",
+      "> label: 참고",
+      ">",
+      "> ```mystery",
+      "> :::does-not-open-in-code",
+      "> ```",
+      "> :::",
+      "",
+      "```fy",
+      "test",
+      "```",
+      "",
+      ":::summary",
+      "닫히지 않은 요약",
+    ].join("\r\n");
+    const review = reviewMarkdownImport(source, { defaultLanguage: "c" });
+    expect(review.diagnostics).toEqual([
+      { line: 6, severity: "warning", message: expect.stringContaining("mystery") },
+      { line: 15, severity: "error", message: expect.stringContaining("닫히지 않은 :::") },
+    ]);
+    expect(review.document).toEqual(parseMarkdownToDocument(source, { defaultLanguage: "c" }));
+    expect(review.document.content?.[2]?.attrs?.language).toBe("fairyc");
+  });
+
+  it("reports partial table and button conversions while building the same document", () => {
+    const source = [
+      "| 제목 | 설명 |",
+      "| :--- | ---: |",
+      "| 하나 | 둘 | 셋 |",
+      "",
+      ":::cta",
+      "[문서](https://example.com/docs)",
+      "링크 없는 버튼",
+      ":::",
+      "",
+      "- [x] 할 일",
+    ].join("\n");
+    const review = reviewMarkdownImport(source);
+    expect(review.diagnostics.map(({ line }) => line)).toEqual([1, 2, 7, 10]);
+    expect(review.diagnostics.every(({ severity }) => severity === "warning")).toBe(true);
+    expect(review.document).toEqual(parseMarkdownToDocument(source));
+  });
   it.each(["첫째  \n둘째", "첫째\\\n둘째"])(
     "keeps explicit paragraph line breaks in %s",
     (markdown) => {
@@ -109,8 +155,9 @@ describe("markdown import", () => {
 
   it("does not close a custom block on markers inside its code fence", () => {
     const markdown = [":::tip", "~~~javascript", ":::", "~~~", "본문 내용", ":::"].join("\n");
-    expect(hasUnclosedCustomBlock(markdown)).toBe(false);
-    const callout = parseMarkdownToDocument(markdown).content?.[0];
+    const { diagnostics, document } = reviewMarkdownImport(markdown);
+    expect(diagnostics).toEqual([]);
+    const callout = document.content?.[0];
     expect(callout?.content?.map((node) => node.type)).toEqual(["codeBlock", "paragraph"]);
     expect(callout?.content?.[0]?.content?.[0]?.text).toBe(":::");
   });
@@ -680,10 +727,12 @@ describe("markdown import", () => {
   });
 
   it("detects unclosed custom blocks without flagging fenced code", () => {
-    expect(hasUnclosedCustomBlock([":::tip", "닫히지 않은 블록"].join("\n"))).toBe(true);
-    expect(hasUnclosedCustomBlock([":::tip", "닫힌 블록", ":::"].join("\n"))).toBe(false);
-    expect(
-      hasUnclosedCustomBlock(["```markdown", ":::tip", "코드 안의 텍스트", "```"].join("\n")),
-    ).toBe(false);
+    expect(reviewMarkdownImport(":::tip\n닫히지 않은 블록").diagnostics).toEqual([
+      { line: 1, severity: "error", message: expect.stringContaining("닫히지 않은 :::") },
+    ]);
+    expect(reviewMarkdownImport(":::tip\n닫힌 블록\n:::").diagnostics).toEqual([]);
+    expect(reviewMarkdownImport("```markdown\n:::tip\n코드 안의 텍스트\n```").diagnostics).toEqual(
+      [],
+    );
   });
 });

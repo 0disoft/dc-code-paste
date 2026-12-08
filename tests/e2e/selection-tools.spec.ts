@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -15,7 +16,7 @@ for (const mobile of [false, true]) {
       .fill(
         "# 선택한 문장\n\n[기억할](https://example.com/source) 문장\n\n다른 문단\n\n```js\nconst code = 1;\n```",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(page.locator(".topbar-status")).toContainText("저장됨");
     await page.reload();
     await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(

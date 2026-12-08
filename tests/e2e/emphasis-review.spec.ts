@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 type ClipboardWindow = typeof window & { copiedDocuments: string[] };
@@ -6,7 +7,7 @@ async function markdown(page: Page, value: string) {
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill(value);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
 }
 
 async function markFocus(page: Page, index: number) {

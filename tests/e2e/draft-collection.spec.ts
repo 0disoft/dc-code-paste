@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 import {
   readActiveDraft,
@@ -51,7 +52,7 @@ async function openTool(page: Page, label: string) {
 async function replaceWithMarkdown(page: Page, value: string) {
   await openTool(page, "Markdown");
   await page.getByLabel("Markdown 원문").fill(value);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor")).toContainText(value.slice(2));
 }
 

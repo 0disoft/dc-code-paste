@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 test("finds text at the end of a long block", async ({ page }) => {
@@ -9,7 +10,7 @@ test("finds text at the end of a long block", async ({ page }) => {
   await page
     .getByLabel("Markdown 원문")
     .fill(`# 검색 확인\n\n${"긴 본문 ".repeat(30)}끝부분 검색어`);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await page.getByRole("tab", { name: "글 구성", exact: true }).click();
   await page.getByRole("searchbox", { name: "글 구성 검색" }).fill("끝부분 검색어");
   const result = page.getByRole("navigation", { name: "글 구성", exact: true }).getByRole("button");

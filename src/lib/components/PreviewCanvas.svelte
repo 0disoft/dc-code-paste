@@ -110,6 +110,9 @@
                     <span>{workspace.sourceCopyLabel}</span>
                 </button>
             {/if}
+            <button id="publish-roundtrip-compare" class="ui-btn ui-btn--outline" type="button" disabled={!workspace.lastCopiedOutput} onclick={() => workspace.openCopiedOutput("returned")}>
+                붙여넣기 비교
+            </button>
             <span class="preview-size" title="HTML 원문의 UTF-8 기준 용량">{workspace.isRendering ? "HTML 생성 중" : `HTML ${workspace.htmlSize}`}</span>
         </div>
     </div>

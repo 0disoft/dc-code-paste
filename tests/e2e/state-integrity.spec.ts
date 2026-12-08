@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw, readWorkspaceRecord, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -101,7 +102,7 @@ async function openTool(page: Page, name: string) {
 async function openMarkdown(page: Page, markdown: string) {
   await openTool(page, "Markdown");
   await page.getByLabel("Markdown 원문").fill(markdown);
-  await page.getByRole("button", { name: "Markdown 적용하기" }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.getByLabel("Markdown 원문")).toHaveCount(0);
 }
 

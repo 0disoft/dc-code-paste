@@ -12,6 +12,7 @@
     import ReadingIntentSection from "./ReadingIntentSection.svelte";
     import SentenceSourceSection from "./SentenceSourceSection.svelte";
     import SentenceRelationSection from "./SentenceRelationSection.svelte";
+    import SentenceRelationsList from "./SentenceRelationsList.svelte";
     import type { RelationAnchor } from "#lib/editor/sentence-relations.ts";
     import DocumentSourcesSection from "./DocumentSourcesSection.svelte";
     import WritingDefaultsSection from "./WritingDefaultsSection.svelte";
@@ -26,12 +27,14 @@
         onBlockAction?: () => void;
         sourceRequest?: number;
         relationRequest?: number;
+        reviewRequest?: number;
+        onReadingNotes: () => void;
         onRelationNavigate: (anchor: RelationAnchor) => void;
         onRelationCompare: (id: string) => void;
         onSourceNavigate?: (href: string, from: number, to: number) => void;
     };
 
-    let { open = true, compact = false, onBlockAction, sourceRequest = 0, relationRequest = 0, onSourceNavigate, onRelationNavigate, onRelationCompare }: Props = $props();
+    let { open = true, compact = false, onBlockAction, sourceRequest = 0, relationRequest = 0, reviewRequest = 0, onReadingNotes, onSourceNavigate, onRelationNavigate, onRelationCompare }: Props = $props();
 
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
 
@@ -39,9 +42,24 @@
         if (workspace.isLinkPanelOpen || (workspace.activeToolPanel === "code" && workspace.selectedBlockInfo?.type === "codeBlock")) tab = "selection";
     });
 
-    let tab = $state<"selection" | "article">("selection");
-    $effect(() => { if (sourceRequest) tab = "selection"; });
-    $effect(() => { if (relationRequest) tab = "selection"; });
+    const tabs = [
+        { id: "selection", label: "선택한 블록" },
+        { id: "article", label: "전체 글" },
+        { id: "review", label: "검토" },
+    ] as const;
+    type InspectorTab = typeof tabs[number]["id"];
+    let tab = $state<InspectorTab>("selection");
+    $effect(() => { if (sourceRequest + relationRequest + reviewRequest > 0) tab = "review"; });
+
+    function tabKey(event: KeyboardEvent) {
+        if (isComposingKeyEvent(event) || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const index = tabs.findIndex(({ id }) => id === tab);
+        const step = event.key === "ArrowLeft" ? -1 : 1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
+        tab = tabs[next]!.id;
+        document.getElementById(`${tab}-tab`)?.focus({ preventScroll: true });
+    }
 
     const descriptions: Record<string, string> = {
         summaryBox: "핵심 내용을 요약해 강조하는 블록입니다.",
@@ -81,28 +99,11 @@
 <aside id="inspector-rail" class="rail rail-right" data-open={open} data-drawer={compact} inert={compact && !open} aria-label="블록 설정">
     <div class="rail-head">
         <div class="ui-segmented ui-segmented--fill" role="tablist" aria-label="설정 범위">
-            <button
-                id="selection-tab"
-                class:is-active={tab === "selection"}
-                type="button"
-                role="tab"
-                aria-selected={tab === "selection"}
-                aria-controls="selection-tabpanel"
-                onclick={() => (tab = "selection")}
-            >
-                선택한 블록
-            </button>
-            <button
-                id="article-tab"
-                class:is-active={tab === "article"}
-                type="button"
-                role="tab"
-                aria-selected={tab === "article"}
-                aria-controls="article-tabpanel"
-                onclick={() => (tab = "article")}
-            >
-                전체 글
-            </button>
+            {#each tabs as item (item.id)}
+                <button id={`${item.id}-tab`} class:is-active={tab === item.id} type="button" role="tab"
+                    aria-selected={tab === item.id} aria-controls={`${item.id}-tabpanel`}
+                    tabindex={tab === item.id ? 0 : -1} onclick={() => (tab = item.id)} onkeydown={tabKey}>{item.label}</button>
+            {/each}
         </div>
     </div>
 
@@ -193,9 +194,7 @@
 
             {/if}
 
-            <SentenceRelationSection request={relationRequest} onApplied={onBlockAction} onNavigate={onRelationNavigate} onCompare={onRelationCompare} />
             <ReadingIntentSection />
-            <SentenceSourceSection onApplied={onBlockAction} />
             <SelectionTextSection />
 
             {#if blockInfo && !["paragraph", "heading", "bulletList", "orderedList"].includes(blockInfo.type) && !workspace.isLinkPanelOpen}
@@ -207,7 +206,7 @@
                 <InlineFormatSection />
             {/if}
         </div>
-    {:else}
+    {:else if tab === "article"}
         <div
             id="article-tabpanel"
             class="rail-scroll"
@@ -216,7 +215,19 @@
         >
             <ArticleSettingsSection />
             <WritingDefaultsSection />
+        </div>
+    {:else}
+        <div id="review-tabpanel" class="rail-scroll" role="tabpanel" aria-labelledby="review-tab">
+            <section class="ui-section" aria-label="읽기 메모 검토">
+                <button type="button" class="ui-btn ui-btn--outline" disabled={workspace.editorMountState !== "ready"} onclick={onReadingNotes}>읽기 메모 보기</button>
+            </section>
+            <SentenceSourceSection onApplied={onBlockAction} />
             <DocumentSourcesSection onNavigate={onSourceNavigate} />
+            <SentenceRelationSection request={relationRequest} onApplied={onBlockAction} onNavigate={onRelationNavigate} onCompare={onRelationCompare} />
+            <details class="ui-disclosure">
+                <summary>이 글의 문장 관계</summary>
+                <SentenceRelationsList entries={workspace.sentenceRelations} onNavigate={onRelationNavigate} onCompare={onRelationCompare} onRemoved={onBlockAction} label="이 글의 문장 관계 목록" />
+            </details>
         </div>
     {/if}
 </aside>

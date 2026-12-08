@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 type CopyWindow = typeof window & { copiedSource?: string };
@@ -20,7 +21,7 @@ test("shows the UTF-8 size of the exported HTML for ASCII and long Korean text w
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill(text);
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
     const source = page.getByLabel("복사용 HTML 원문", { exact: true });

@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -46,7 +47,7 @@ test("shows the block desk and keeps copy and import reachable", async ({ page }
   await expect(page.getByRole("button", { name: "디씨 복사", exact: true })).toBeEnabled();
   await openTool(page, "Markdown");
   await page.getByLabel("Markdown 원문").fill("# 새 글\n\n일반 글도 꾸밀 수 있습니다.");
-  await page.getByRole("button", { name: "Markdown 적용하기" }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor")).toContainText("일반 글도 꾸밀 수 있습니다.");
   await expect(page.locator(".topbar-title-text")).toHaveText("새 글");
 });

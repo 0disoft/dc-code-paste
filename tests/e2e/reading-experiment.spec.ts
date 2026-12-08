@@ -1,6 +1,12 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test, type Page } from "@playwright/test";
 
 async function startReading(page: Page) {
+  await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "처음부터 읽어보기", exact: true }).click();
   const reader = page.getByRole("region", { name: "처음부터 읽어보기", exact: true });
@@ -18,7 +24,7 @@ async function prepare(
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill(markdown);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor p").first()).toBeVisible();
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
   await page.reload();
@@ -31,10 +37,7 @@ for (const mobile of [false, true]) {
   }) => {
     await page.setViewportSize(mobile ? { width: 320, height: 844 } : { width: 1487, height: 900 });
     await prepare(page, "# 처음 보는 글\n\n먼저 만나는 문장\n\n아직 읽지 않은 결론");
-    const lastParagraph = page.locator(".article-editor p").last();
-    await lastParagraph.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 1);
     const toolbar = page.getByRole("toolbar", { name: "선택한 글자 도구", exact: true });
     await toolbar.getByRole("button", { name: "읽는 의도 선택", exact: true }).click();
     await toolbar.getByRole("button", { name: "읽는 의도: 먼저 읽기", exact: true }).click();
@@ -71,9 +74,7 @@ for (const mobile of [false, true]) {
     await expect(entries).toHaveCount(2);
     await expect(recap.locator(".recap-intentions")).toContainText("아직 읽지 않은 결론");
     await reader.getByRole("button", { name: "읽어보기 끝내기", exact: true }).click();
-    await lastParagraph.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 1);
     await page.keyboard.press("Backspace");
     await expect(page.locator(".article-editor")).not.toContainText("아직 읽지 않은 결론");
     await startReading(page);

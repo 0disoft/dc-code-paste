@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["cleanEditorial", "lightLecture", "darkEditorial"]) {
@@ -7,7 +8,7 @@ for (const theme of ["cleanEditorial", "lightLecture", "darkEditorial"]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill("기본 문단");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await page.getByRole("tab", { name: "전체 글", exact: true }).click();
     await page.getByLabel("복사될 글 배경").selectOption(theme);
     const surface = page.locator(".editor-surface");

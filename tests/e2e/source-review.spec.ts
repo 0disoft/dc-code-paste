@@ -1,8 +1,9 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
-async function openSettings(page: Page, tab: "선택한 블록" | "전체 글") {
-  const target = page.getByRole("tab", { name: tab, exact: true });
+async function openSettings(page: Page) {
+  const target = page.getByRole("tab", { name: "검토", exact: true });
   if (!(await target.isVisible()))
     await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
   await target.click();
@@ -36,7 +37,7 @@ for (const mobile of [false, true]) {
     await page
       .getByLabel("Markdown 원문")
       .fill("# 출처 재확인\n\n**[검토할](https://example.com/original)** 문장\n\n유지할 다른 문장");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await connectSource(page, 0, "첫 구간의 근거 원문");
     await connectSource(page, 1, "둘째 구간의 근거 원문");
     const sentence = editor.locator(":scope > p").first();
@@ -49,7 +50,7 @@ for (const mobile of [false, true]) {
     await page.keyboard.press("ArrowRight");
     await page.keyboard.insertText("고친 ");
     const modified = await editor.textContent();
-    await openSettings(page, "전체 글");
+    await openSettings(page);
     const catalog = page.getByRole("region", { name: "이 글의 자료", exact: true });
     await catalog.getByRole("checkbox", { name: "다시 확인할 구간만 보기", exact: true }).check();
     await catalog.getByText("연결한 문장 보기", { exact: true }).click();
@@ -66,7 +67,7 @@ for (const mobile of [false, true]) {
       path: testInfo.outputPath(`source-review-${mobile ? "mobile" : "desktop"}.png`),
     });
     await mentions.click();
-    await openSettings(page, "선택한 블록");
+    await openSettings(page);
     const form = page.getByRole("region", { name: "문장 출처", exact: true });
     const note = form.locator("[data-source-review-state]");
     const review = form.getByRole("button", { name: "현재 구간으로 기준 갱신", exact: true });
@@ -83,12 +84,12 @@ for (const mobile of [false, true]) {
     );
     await page.getByRole("button", { name: "실행 취소", exact: true }).click();
     expect(await editor.textContent()).toBe(modified);
-    await openSettings(page, "선택한 블록");
+    await openSettings(page);
     await expect(note).toHaveAttribute("data-source-review-state", "changed");
     await page.getByRole("button", { name: "다시 실행", exact: true }).click();
     await expect(note).toHaveAttribute("data-source-review-state", "unchanged");
     await expect(sentence.locator("a")).toHaveAttribute("href", "https://example.com/original");
-    await openSettings(page, "전체 글");
+    await openSettings(page);
     await catalog.getByRole("checkbox", { name: "다시 확인할 구간만 보기", exact: true }).check();
     await expect(catalog).toContainText("다시 확인할 구간이 없습니다.");
     await expect(page.locator(".topbar-status")).toContainText("저장됨");
@@ -101,7 +102,7 @@ for (const mobile of [false, true]) {
     await sentence.locator("strong").first().click();
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
-    await openSettings(page, "선택한 블록");
+    await openSettings(page);
     await expect(note).toHaveAttribute("data-source-review-state", "unchanged");
     await expect(form.getByLabel("근거 원문", { exact: false })).toHaveValue("첫 구간의 근거 원문");
     expect(await editor.textContent()).toBe(modified);
@@ -152,7 +153,7 @@ test("loads a legacy draft as untracked until the author updates its source base
   await editor.locator("p").click();
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
-  await openSettings(page, "선택한 블록");
+  await openSettings(page);
   const form = page.getByRole("region", { name: "문장 출처", exact: true });
   await expect(form.locator("[data-source-review-state]")).toHaveAttribute(
     "data-source-review-state",

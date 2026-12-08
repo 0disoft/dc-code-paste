@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 const changes = [
@@ -65,7 +66,7 @@ test("syncs the quote style after undo without moving to another block", async (
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("> 인용 본문");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   const quote = editor.locator("blockquote");
   await quote.locator("p").click();
   await page.locator("details > summary").filter({ hasText: "글자 서식" }).click();

@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readWorkspaceRaw, readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
@@ -39,7 +40,7 @@ test("shows imported Markdown instead of leaving the user in HTML preview", asyn
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("# 불러온 글\n\n바로 편집할 본문");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor")).toBeFocused();
   await expect(page.locator(".article-editor")).toContainText("바로 편집할 본문");
   await expect(page.getByLabel("복사용 HTML 원문", { exact: true })).not.toBeVisible();

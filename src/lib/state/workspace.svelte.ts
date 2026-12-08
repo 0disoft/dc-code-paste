@@ -123,10 +123,14 @@ import {
 import { pendingDraftExits, stageDraftExit } from "#lib/editor/draft-exit.ts";
 import { EditorState } from "@tiptap/pm/state";
 import { createDraftFile, readDraftFile } from "#lib/editor/draft-file.ts";
-import { prepareMarkdownImportDocument } from "#lib/editor/markdown-import-validation.ts";
+import {
+  prepareMarkdownImportDocument,
+  type MarkdownApplyMode,
+} from "#lib/editor/markdown-import-validation.ts";
 import { defaultHeroBlockLabel } from "#lib/editor/hero-block.ts";
 import {
   DocumentPreferencesStep,
+  appendDocumentContent,
   recordDocumentPreferencesChange,
   replaceDocumentWithPreferences,
 } from "#lib/editor/document-replacement.ts";
@@ -198,7 +202,7 @@ import {
   type LlmProviderId,
 } from "#lib/editor/llm-generation.ts";
 
-import { hasUnclosedCustomBlock, parseMarkdownToDocument } from "#lib/editor/markdown-import.ts";
+import { reviewMarkdownImport, type MarkdownDiagnostic } from "#lib/editor/markdown-import.ts";
 
 import {
   codeLineRangeContains,
@@ -416,6 +420,7 @@ export function createWorkspaceState() {
   let copiedOutputPersisted = $state(true);
   let copiedOutputError = $state("");
   let isCopiedOutputOpen = $state(false);
+  let copiedOutputInitialView = $state<"current" | "returned">("current");
   let savedOutputCopyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
   let activeCopyChannel = $state<CopyChannel | null>(null);
 
@@ -431,9 +436,14 @@ export function createWorkspaceState() {
 
   let markdownDraft = $state("");
 
-  let markdownImportState = $state<"idle" | "imported" | "error">("idle");
-
   let markdownImportError = $state("");
+  type MarkdownReview = {
+    source: string;
+    document?: ProseMirrorNode;
+    diagnostics: MarkdownDiagnostic[];
+  };
+  let markdownReview = $state.raw<MarkdownReview>();
+  let markdownApplying = $state(false);
 
   let llmPromptCopyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
 
@@ -559,6 +569,7 @@ export function createWorkspaceState() {
       isMarkdownPanelOpen = true;
       isStoragePanelOpen = false;
       if (result.completionState === "complete") isLlmPanelOpen = false;
+      prepareMarkdownReview();
     },
     setState(value) {
       llmGenerationState = value;
@@ -707,14 +718,6 @@ export function createWorkspaceState() {
         : draftHistoryState === "full"
           ? "보관 초안은 30개까지 저장합니다. 기존 보관본을 삭제한 뒤 저장해 주세요."
           : `보관 ${draftHistory.filter((item) => !item.recovery && isManualDraftSnapshot(item)).length}/${maxSavedDraftCount} · 자동 ${draftHistory.filter((item) => !item.recovery && !isManualDraftSnapshot(item)).length}/${maxDraftHistoryCount}`,
-  );
-
-  const markdownImportStateLabel = $derived(
-    markdownImportState === "imported"
-      ? "적용됨"
-      : markdownImportState === "error"
-        ? markdownImportError || "비어 있음"
-        : "대기",
   );
 
   const lineRangeHelp = `1-${maxHighlightLineNumber.toLocaleString()} 사이 숫자와 쉼표, 범위만 입력`;
@@ -1035,7 +1038,7 @@ export function createWorkspaceState() {
     const repository = draftRepository;
     const current = editor;
     const id = activeDraftId;
-    if (!repository || !current || !id || draftSwitching) return;
+    if (!repository || !current || !id || draftSwitching) return false;
     draftSwitching = true;
     storageLoadError = "";
     current.setEditable(false, false);
@@ -1044,22 +1047,24 @@ export function createWorkspaceState() {
       const saved = await draftPersistence.flush();
       if ((!saved && !preserveConflict) || currentDraftHistoryFingerprint() !== fingerprint) {
         storageLoadError = "현재 글을 저장하지 못했습니다. 글을 저장한 뒤 다시 시도해 주세요.";
-        return;
+        return false;
       }
       const selected = await action(repository, id);
-      if (!selected || current.isDestroyed || activeDraftId !== id) return;
+      if (!selected || current.isDestroyed || activeDraftId !== id) return false;
       const view = await recoverExitedDraft(repository, selected, (snapshot) =>
         validateStoredDocument(snapshot.document),
       );
-      if (current.isDestroyed || activeDraftId !== id) return;
+      if (current.isDestroyed || activeDraftId !== id) return false;
       if (currentDraftHistoryFingerprint() !== fingerprint) {
         await repository.select(id);
         storageLoadError = "전환 중 편집 내용이 바뀌었습니다. 글을 저장한 뒤 다시 시도해 주세요.";
-        return;
+        return false;
       }
       installDraft(view, current);
+      return true;
     } catch {
       storageLoadError = "저장함을 변경하지 못했습니다. 열려 있는 글은 그대로 유지됩니다.";
+      return false;
     } finally {
       if (!current.isDestroyed) current.setEditable(true, false);
       draftSwitching = false;
@@ -1379,7 +1384,7 @@ export function createWorkspaceState() {
   }
 
   function resetMarkdownImportState() {
-    markdownImportState = "idle";
+    markdownReview = undefined;
     markdownImportError = "";
   }
 
@@ -1557,67 +1562,109 @@ export function createWorkspaceState() {
     if (isRenaming("draft", id)) cancelRename();
   }
 
-  async function importMarkdownDraft() {
-    if (!markdownDraft.trim()) {
-      markdownImportState = "error";
+  function prepareMarkdownReview() {
+    const source = markdownDraft;
+    resetMarkdownImportState();
+    if (!source.trim()) {
       markdownImportError = "비어 있음";
       return;
     }
-
-    if (hasUnclosedCustomBlock(markdownDraft)) {
-      markdownImportState = "error";
-      markdownImportError = "닫히지 않은 ::: 블록";
-      return;
-    }
-
     if (!editor) {
-      markdownImportState = "error";
       markdownImportError = "편집기를 연 뒤 다시 시도해 주세요.";
       return;
     }
 
-    let nextDocument: JSONContent;
-    let nextPreferences: DraftPreferences;
     try {
-      const parsed = parseMarkdownToDocument(markdownDraft, {
+      const result = reviewMarkdownImport(source, {
         defaultLanguage: language,
         sanitizeCodeHighlightLines: true,
       });
-      nextPreferences = {
-        ...currentDraftPreferences(),
-        language: firstCodeBlockLanguage(parsed) ?? language,
-      };
-      nextDocument = prepareMarkdownImportDocument(
+      markdownReview = { source, diagnostics: result.diagnostics };
+      if (result.diagnostics.some(({ severity }) => severity === "error")) return;
+      const validated = prepareMarkdownImportDocument(
         editor.schema,
-        parsed,
-        nextPreferences,
-        markdownDraft,
+        result.document,
+        currentDraftPreferences(),
+        source,
       );
+      markdownReview = { ...markdownReview, document: editor.schema.nodeFromJSON(validated) };
     } catch (error) {
-      markdownImportState = "error";
       markdownImportError =
         error instanceof Error ? error.message : "Markdown 문서를 읽을 수 없습니다.";
-      return;
     }
+  }
 
-    if (!(await checkpointCurrentDraftBeforeReplacement())) {
-      markdownImportState = "error";
-      markdownImportError = "복구 지점 저장 실패";
-      return;
-    }
-
-    if (!replaceEditorDocument(nextDocument, nextPreferences)) {
-      markdownImportState = "error";
-      markdownImportError = "글을 적용하지 못했습니다. 다시 시도해 주세요.";
-      return;
-    }
-
+  async function applyMarkdownReview(mode: MarkdownApplyMode) {
+    const current = editor;
+    const review = markdownReview;
+    const parsed = review?.document;
+    if (
+      !current ||
+      !review ||
+      !parsed ||
+      review.source !== markdownDraft ||
+      markdownApplying ||
+      draftSwitching
+    )
+      return false;
+    const id = activeDraftId;
+    const oldDocument = current.state.doc;
+    markdownApplying = true;
     markdownImportError = "";
-    markdownImportState = "imported";
-    isMarkdownPanelOpen = false;
-    window.setTimeout(() => {
+    try {
+      const preferences = currentDraftPreferences();
+      const content =
+        mode === "append" ? oldDocument.copy(oldDocument.content.append(parsed.content)) : parsed;
+      if (mode !== "append")
+        preferences.language = firstCodeBlockLanguage(parsed.toJSON()) ?? preferences.language;
+      const document = prepareMarkdownImportDocument(
+        current.schema,
+        content.toJSON(),
+        preferences,
+        review.source,
+      );
+      if (mode === "new") {
+        const changed = await changeOpenDraft(async (repository) => {
+          if (markdownReview !== review || activeDraftId !== id || !isMarkdownPanelOpen) return;
+          const view = await repository.create(
+            createDraftSnapshot(document, preferences, review.source),
+          );
+          announceDraftChange(view.entry.id, "draft");
+          return view;
+        });
+        if (!changed) {
+          if (markdownReview === review)
+            markdownImportError = storageLoadError || "새 초안을 만들지 못했습니다.";
+          return false;
+        }
+      } else {
+        const checkpointed = await checkpointCurrentDraftBeforeReplacement();
+        if (markdownReview !== review || activeDraftId !== id || !isMarkdownPanelOpen) return false;
+        if (!checkpointed || current.state.doc !== oldDocument) {
+          markdownImportError =
+            "복구 지점을 저장하지 못했거나 글이 바뀌었습니다. 다시 시도해 주세요.";
+          return false;
+        }
+        const applied =
+          mode === "append"
+            ? appendDocumentContent(current, parsed.content)
+            : replaceEditorDocument(document, preferences);
+        if (!applied) throw new Error("글을 적용하지 못했습니다. 다시 시도해 주세요.");
+        if (mode === "append") refreshEditorState(current);
+      }
+
+      isLlmPanelOpen = false;
+      isMarkdownPanelOpen = false;
       resetMarkdownImportState();
-    }, 1300);
+      return true;
+    } catch (error) {
+      if (markdownReview === review)
+        markdownImportError =
+          error instanceof Error ? error.message : "Markdown을 적용하지 못했습니다.";
+      return false;
+    } finally {
+      markdownApplying = false;
+    }
   }
 
   function clearMarkdownDraft() {
@@ -3645,8 +3692,16 @@ export function createWorkspaceState() {
     get isCopiedOutputOpen() {
       return isCopiedOutputOpen;
     },
-    set isCopiedOutputOpen(value) {
-      isCopiedOutputOpen = value;
+    get copiedOutputInitialView() {
+      return copiedOutputInitialView;
+    },
+    openCopiedOutput(view: "current" | "returned" = "current") {
+      if (!lastCopiedOutput) return;
+      copiedOutputInitialView = view;
+      isCopiedOutputOpen = true;
+    },
+    closeCopiedOutput() {
+      isCopiedOutputOpen = false;
     },
     rememberCurrentWritingAppearance,
     forgetWritingAppearance,
@@ -4112,6 +4167,7 @@ export function createWorkspaceState() {
     },
     set isMarkdownPanelOpen(value) {
       isMarkdownPanelOpen = value;
+      if (!value) resetMarkdownImportState();
     },
     get markdownDraft() {
       return markdownDraft;
@@ -4119,8 +4175,14 @@ export function createWorkspaceState() {
     set markdownDraft(value) {
       markdownDraft = value;
     },
-    get markdownImportState() {
-      return markdownImportState;
+    get markdownReview() {
+      return markdownReview;
+    },
+    get markdownApplying() {
+      return markdownApplying;
+    },
+    get markdownImportError() {
+      return markdownImportError;
     },
     get llmPromptCopyState() {
       return llmPromptCopyState;
@@ -4291,9 +4353,6 @@ export function createWorkspaceState() {
     get draftHistoryStateLabel() {
       return draftHistoryStateLabel;
     },
-    get markdownImportStateLabel() {
-      return markdownImportStateLabel;
-    },
     get codeLineHighlightsInvalid() {
       return codeLineHighlightsInvalid;
     },
@@ -4389,7 +4448,8 @@ export function createWorkspaceState() {
     saveDraftHistoryRename,
     deleteDraftHistory,
     resetMarkdownImportState,
-    importMarkdownDraft,
+    prepareMarkdownReview,
+    applyMarkdownReview,
     clearMarkdownDraft,
     saveCurrentPreset,
     applyPreset,
@@ -4557,7 +4617,6 @@ export function createWorkspaceState() {
     defaultLlmProviderId,
     llmProviders,
     providerDefinition,
-    parseMarkdownToDocument,
     codeLineRangeContains,
     codeLineRangeLabel,
     selectedCodeLineRangeFromOffsets,

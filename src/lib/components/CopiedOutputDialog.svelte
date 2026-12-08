@@ -9,6 +9,7 @@
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
     let dialog = $state<HTMLDialogElement>();
     let openedDocumentVersion = 0;
+    let returnFocus: HTMLElement | undefined;
     let fileError = $state("");
     let source = $state<HTMLTextAreaElement>();
     let showSource = $state(false);
@@ -28,17 +29,20 @@
         if (!dialog) return;
         if (workspace.isCopiedOutputOpen && output && !dialog.open) {
             openedDocumentVersion = workspace.documentReplacementVersion;
+            returnFocus = workspace.copiedOutputInitialView === "returned"
+                ? document.getElementById("publish-roundtrip-compare") ?? undefined
+                : undefined;
             fileError = "";
             showSource = false;
-            view = "current";
-            returnedOpened = false;
+            view = workspace.copiedOutputInitialView;
+            returnedOpened = view === "returned";
             dialog.showModal();
         } else if ((!workspace.isCopiedOutputOpen || !output) && dialog.open) dialog.close();
     });
 
     $effect(() => { if (workspace.savedOutputCopyState === "error") showSource = true; });
 
-    function close() { workspace.isCopiedOutputOpen = false; }
+    function close() { workspace.closeCopiedOutput(); }
     function selectView(next: "current" | "returned") { view = next; if (next === "returned") returnedOpened = true; }
     function tabKey(event: KeyboardEvent) {
         if (event.isComposing || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -50,8 +54,12 @@
     async function restoreFocus() {
         close();
         await tick();
-        if (workspace.documentReplacementVersion === openedDocumentVersion)
-            document.querySelector<HTMLButtonElement>('[aria-label="더보기 메뉴"]')?.focus({ preventScroll: true });
+        if (workspace.documentReplacementVersion === openedDocumentVersion) {
+            const target = returnFocus?.isConnected && returnFocus.getClientRects().length
+                ? returnFocus
+                : document.querySelector<HTMLButtonElement>('[aria-label="더보기 메뉴"]');
+            target?.focus({ preventScroll: true });
+        }
     }
     function download() {
         if (!output) return;

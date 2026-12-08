@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -15,7 +16,7 @@ for (const mobile of [false, true]) {
       .fill(
         "# 읽는 순서\n\n**[기억할 핵심 문장](https://example.com/source)**\n\n내용을 설명하는 문장",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     const original = await editor.textContent();
     const sentence = editor.locator("p").first();
     await sentence.click();

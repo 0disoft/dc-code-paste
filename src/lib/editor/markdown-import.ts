@@ -43,6 +43,14 @@ type MarkdownImportOptions = {
   nestingDepth?: number;
 };
 
+export type MarkdownDiagnostic = {
+  line: number;
+  severity: "warning" | "error";
+  message: string;
+};
+
+type ReportDiagnostic = (index: number, message: string, severity?: "warning" | "error") => void;
+
 type CustomBlockMetadata = {
   label?: string;
   color?: string;
@@ -80,11 +88,11 @@ const customBlockEndPattern = /^:::\s*$/;
 
 export { parseMarkdownInline } from "#lib/editor/markdown-inline.ts";
 
-function normalizeLanguage(value: string | undefined, fallback: DcLanguageId): DcLanguageId {
+function resolveLanguage(value: string | undefined): DcLanguageId | undefined {
   const normalized = value?.trim().toLowerCase();
 
   if (!normalized) {
-    return fallback;
+    return undefined;
   }
 
   const aliases: Record<string, DcLanguageId> = {
@@ -123,9 +131,9 @@ function normalizeLanguage(value: string | undefined, fallback: DcLanguageId): D
     rs: "rust",
     hs: "haskell",
   };
-  const candidate = aliases[normalized] ?? normalized;
+  const candidate = Object.hasOwn(aliases, normalized) ? aliases[normalized] : normalized;
 
-  return isSupportedLanguage(candidate) ? candidate : fallback;
+  return isSupportedLanguage(candidate) ? candidate : undefined;
 }
 
 function parseFenceHighlightLines(value: string | undefined): string {
@@ -279,7 +287,11 @@ function dataTableRowNode(cells: string[], header: boolean): JSONContent {
   };
 }
 
-function parseMarkdownTable(lines: string[], start: number): ParsedMarkdownTable | undefined {
+function parseMarkdownTable(
+  lines: string[],
+  start: number,
+  report?: ReportDiagnostic,
+): ParsedMarkdownTable | undefined {
   const headerLine = lines[start] ?? "";
   const separatorLine = lines[start + 1] ?? "";
 
@@ -302,7 +314,23 @@ function parseMarkdownTable(lines: string[], start: number): ParsedMarkdownTable
     index += 1;
   }
 
-  const columnCount = Math.max(headerCells.length, ...dataRows.map((cells) => cells.length));
+  const separatorCells = splitMarkdownTableCells(separatorLine);
+  if (!dataRows.length) {
+    report?.(start + 1, "본문 행이 없어 표를 일반 텍스트로 가져옵니다.");
+    return undefined;
+  }
+  if (separatorCells.length !== headerCells.length)
+    report?.(start + 1, "표 구분선의 열 수가 제목 행과 달라 열 수를 다시 맞춥니다.");
+  if (separatorCells.some((cell) => cell.includes(":")))
+    report?.(start + 1, "표의 열 정렬 표시는 가져오지 않습니다.");
+  const columnCount = dataRows.reduce(
+    (width, cells) => Math.max(width, cells.length),
+    headerCells.length,
+  );
+  if (headerCells.length < columnCount) report?.(start, "표 제목 행에 빈 셀을 채웁니다.");
+  dataRows.forEach((cells, row) => {
+    if (cells.length < columnCount) report?.(start + 2 + row, "표의 이 행에 빈 셀을 채웁니다.");
+  });
   const rows: JSONContent[] = [
     dataTableRowNode(normalizeMarkdownTableRowCells(headerCells, columnCount), true),
     ...dataRows.map((cells) =>
@@ -310,15 +338,7 @@ function parseMarkdownTable(lines: string[], start: number): ParsedMarkdownTable
     ),
   ];
 
-  return rows.length > 1
-    ? {
-        node: {
-          type: "dcDataTable",
-          content: rows,
-        },
-        nextIndex: index,
-      }
-    : undefined;
+  return { node: { type: "dcDataTable", content: rows }, nextIndex: index };
 }
 
 function linkBoxNode(label: string, href: string): JSONContent | undefined {
@@ -414,37 +434,6 @@ function collectCustomBlock(
   return undefined;
 }
 
-export function hasUnclosedCustomBlock(markdown: string): boolean {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  let fence: CodeFence | undefined;
-  let isInCustomBlock = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-
-    if (fence && isCodeFenceClose(trimmed, fence)) {
-      fence = undefined;
-      continue;
-    }
-    if (fence) continue;
-    fence = codeFenceOpen(trimmed);
-    if (fence) continue;
-
-    if (isInCustomBlock) {
-      if (customBlockEndPattern.test(trimmed)) {
-        isInCustomBlock = false;
-      }
-      continue;
-    }
-
-    if (customBlockStart(trimmed)) {
-      isInCustomBlock = true;
-    }
-  }
-
-  return isInCustomBlock;
-}
-
 function calloutKindFromCustomBlockName(name: string): CalloutKind | undefined {
   return isCalloutKind(name) ? name : undefined;
 }
@@ -499,12 +488,18 @@ function extractCustomBlockParts(body: string, allowedKeys: Array<keyof CustomBl
 
   return {
     metadata,
-    body: lines.slice(index).join("\n").trim(),
-  } satisfies CustomBlockParts;
+    body: lines.slice(index).join("\n"),
+    start: index,
+  } satisfies CustomBlockParts & { start: number };
 }
 
-function createCalloutBlock(kind: CalloutKind, body: string, fallbackLanguage: DcLanguageId) {
-  const { metadata, body: contentBody } = extractCustomBlockParts(body, ["label", "color"]);
+function createCalloutBlock(
+  kind: CalloutKind,
+  body: string,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
+) {
+  const { metadata, body: contentBody, start } = extractCustomBlockParts(body, ["label", "color"]);
 
   return {
     type: calloutNodeNameByKind[kind],
@@ -513,9 +508,11 @@ function createCalloutBlock(kind: CalloutKind, body: string, fallbackLanguage: D
       toneColor: normalizeCalloutToneColor(metadata.color, kind),
     },
     content: contentOrEmptyParagraph(
-      parseMarkdownToDocument(contentBody || " ", {
-        defaultLanguage: fallbackLanguage,
-      }),
+      parseDocument(
+        contentBody || " ",
+        options,
+        report && ((line, ...message) => report(start + line, ...message)),
+      ),
     ),
   };
 }
@@ -559,10 +556,18 @@ function ctaButtonFromLine(line: string): JSONContent | undefined {
   return { type: "ctaButton", attrs: { href }, content: [{ type: "text", text: href }] };
 }
 
-function createCtaGroupFromText(text: string, layout: CtaGroupLayout): JSONContent | undefined {
+function createCtaGroupFromText(
+  text: string,
+  layout: CtaGroupLayout,
+  onSkipped?: (line: number) => void,
+): JSONContent | undefined {
   const buttons = text
     .split(/\r?\n/)
-    .map(ctaButtonFromLine)
+    .map((line, index) => {
+      const button = ctaButtonFromLine(line);
+      if (!button && line.trim()) onSkipped?.(index);
+      return button;
+    })
     .filter((button): button is JSONContent => Boolean(button));
 
   return buttons.length > 0
@@ -578,11 +583,12 @@ function customBlockNode(
   name: string,
   info: string,
   body: string,
-  fallbackLanguage: DcLanguageId,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
 ): JSONContent | undefined {
   const calloutKind = calloutKindFromCustomBlockName(name);
   if (calloutKind) {
-    return createCalloutBlock(calloutKind, body, fallbackLanguage);
+    return createCalloutBlock(calloutKind, body, options, report);
   }
 
   if (name === "hero") {
@@ -591,7 +597,7 @@ function customBlockNode(
 
   if (name === "summary") {
     const { metadata, body: contentBody } = extractCustomBlockParts(body, ["label"]);
-    const summary = createSummaryBoxFromText(contentBody || body);
+    const summary = createSummaryBoxFromText(contentBody.trim() || body);
 
     return summary && metadata.label?.trim()
       ? { ...summary, attrs: { ...summary.attrs, label: metadata.label.trim() } }
@@ -607,11 +613,15 @@ function customBlockNode(
   }
 
   if (name === "references" || name === "reference-list" || name === "referencelist") {
-    return createReferenceListFromText(body);
+    return createReferenceListFromText(body, (line) =>
+      report?.(line, "주소를 읽을 수 없어 이 참고 자료 줄을 건너뜁니다."),
+    );
   }
 
   if (name === "cta" || name === "cta-group" || name === "ctagroup") {
-    return createCtaGroupFromText(body, normalizeCtaGroupLayout(info));
+    return createCtaGroupFromText(body, normalizeCtaGroupLayout(info), (line) =>
+      report?.(line, "주소를 읽을 수 없어 이 버튼 줄을 건너뜁니다."),
+    );
   }
 
   return undefined;
@@ -738,6 +748,23 @@ export function parseMarkdownToDocument(
   markdown: string,
   options: MarkdownImportOptions = {},
 ): JSONContent {
+  return parseDocument(markdown, options);
+}
+
+export function reviewMarkdownImport(markdown: string, options: MarkdownImportOptions = {}) {
+  const diagnostics: MarkdownDiagnostic[] = [];
+  const document = parseDocument(markdown, options, (index, message, severity = "warning") => {
+    diagnostics.push({ line: index + 1, severity, message });
+  });
+  diagnostics.sort((left, right) => left.line - right.line);
+  return { document, diagnostics };
+}
+
+function parseDocument(
+  markdown: string,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
+): JSONContent {
   const fallbackLanguage = options.defaultLanguage ?? defaultLanguage;
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const content: JSONContent[] = [];
@@ -754,8 +781,15 @@ export function parseMarkdownToDocument(
 
     const fence = codeFenceOpen(trimmed);
     if (fence) {
+      const opening = index;
       const codeLines: string[] = [];
-      const language = normalizeLanguage(fence.language, fallbackLanguage);
+      const knownLanguage = resolveLanguage(fence.language);
+      const language = knownLanguage ?? fallbackLanguage;
+      if (fence.language && !knownLanguage)
+        report?.(
+          opening,
+          `알 수 없는 코드 언어 ‘${fence.language}’. 기본 언어 ${language}로 가져옵니다.`,
+        );
       const parsedHighlightLines = parseFenceHighlightLines(fence.info);
       const additionLines = parseFenceLineRange(fence.info, [
         "add",
@@ -785,6 +819,8 @@ export function parseMarkdownToDocument(
 
       if (index < lines.length) {
         index += 1;
+      } else {
+        report?.(opening, "코드 펜스가 닫히지 않아 원문의 끝까지 코드로 가져옵니다.");
       }
 
       const highlightLines = options.sanitizeCodeHighlightLines
@@ -817,18 +853,25 @@ export function parseMarkdownToDocument(
       const collected = collectCustomBlock(lines, index);
 
       if (collected) {
+        const origin = index + 1;
+        const partial: Array<Parameters<ReportDiagnostic>> = [];
         const node = customBlockNode(
           customBlock.name,
           customBlock.info,
           collected.body,
-          fallbackLanguage,
+          options,
+          report && ((...diagnostic) => partial.push(diagnostic)),
         );
 
         if (node) {
+          for (const [line, ...message] of partial) report?.(origin + line, ...message);
           content.push(node);
           index = collected.nextIndex;
           continue;
         }
+        report?.(index, `‘${customBlock.name}’ 블록을 만들 수 없어 일반 Markdown으로 가져옵니다.`);
+      } else {
+        report?.(index, "닫히지 않은 ::: 블록입니다. 끝에 :::를 추가하세요.", "error");
       }
     }
 
@@ -838,7 +881,7 @@ export function parseMarkdownToDocument(
       continue;
     }
 
-    const table = parseMarkdownTable(lines, index);
+    const table = parseMarkdownTable(lines, index, report);
     if (table) {
       content.push(table.node);
       index = table.nextIndex;
@@ -872,12 +915,19 @@ export function parseMarkdownToDocument(
     const marker = listMarker(line);
     if (marker) {
       const list = collectList(lines, index, marker);
+      if (report) {
+        for (let row = index; row < list.nextIndex; row += 1) {
+          if (/^\[[ xX]\](?:\s|$)/.test(listMarker(lines[row] ?? "")?.text ?? ""))
+            report(row, "할 일 체크박스를 일반 목록의 텍스트로 가져옵니다.");
+        }
+      }
       content.push(list.node);
       index = list.nextIndex;
       continue;
     }
 
     if (trimmed.startsWith(">")) {
+      const start = index;
       const quoteLines: string[] = [];
 
       while (index < lines.length && lines[index]?.trim().startsWith(">")) {
@@ -891,10 +941,14 @@ export function parseMarkdownToDocument(
         content:
           depth < 16
             ? contentOrEmptyParagraph(
-                parseMarkdownToDocument(quoteLines.join("\n"), {
-                  ...options,
-                  nestingDepth: depth + 1,
-                }),
+                parseDocument(
+                  quoteLines.join("\n"),
+                  {
+                    ...options,
+                    nestingDepth: depth + 1,
+                  },
+                  report && ((line, ...message) => report(start + line, ...message)),
+                ),
               )
             : [paragraphNode(quoteLines.join("\n"))],
       });
@@ -902,6 +956,13 @@ export function parseMarkdownToDocument(
     }
 
     const paragraph = collectParagraph(lines, index);
+    if (report) {
+      for (let row = index; row < paragraph.nextIndex; row += 1) {
+        const source = lines[row] ?? "";
+        if (/^\s*\[(?:\^)?[^\]]+\]:\s/.test(source))
+          report(row, "참조 링크나 각주 정의를 일반 텍스트로 가져옵니다.");
+      }
+    }
     content.push(paragraphNode(paragraph.text));
     index = paragraph.nextIndex;
   }

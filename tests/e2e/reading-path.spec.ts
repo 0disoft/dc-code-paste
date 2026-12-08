@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openOutline(page: Page) {
@@ -32,7 +33,7 @@ for (const mobile of [false, true]) {
       .fill(
         "# 읽기 점검\n\n**[첫 핵심](https://example.com/source)** 문장\n\n연결할 설명\n\n숫자로 본 근거\n\n남은 질문\n\n두 번째 핵심\n\n```js\nconsole.log(1);\n```",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await markParagraph(page, 0, "먼저 읽기");
     await markParagraph(page, 2, "근거");
     await markParagraph(page, 3, "아직 답하지 못한 질문");

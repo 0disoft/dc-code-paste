@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -19,7 +20,7 @@ for (const mobile of [false, true]) {
       await page
         .getByLabel("Markdown 원문")
         .fill('새 글 내용\n\n```rust\nfn main() { println!("FRESH_EXPORT"); }\n```');
-      await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+      await reviewAndReplaceMarkdown(page);
       await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
       await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
       const source = page.locator(".canvas-view .html-source");

@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readDraftCopy } from "../fixtures/draft-browser";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -50,7 +51,7 @@ for (const mobile of [false, true]) {
           "```",
         ].join("\n"),
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await editor.locator(":scope > p").first().click();
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
@@ -85,7 +86,7 @@ for (const mobile of [false, true]) {
     await expect(editor).toBeVisible();
     await openTool(page, "Markdown");
     await page.getByLabel("Markdown 원문").fill("# 복사 후 바뀐 글");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await openTool(page, "마지막 복사 결과");
     const dialog = page.getByRole("dialog", { name: "마지막 복사 결과", exact: true });
     await dialog.getByRole("button", { name: "같은 결과 다시 복사", exact: true }).click();

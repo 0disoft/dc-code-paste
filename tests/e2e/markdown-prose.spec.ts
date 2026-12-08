@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 test("recognizes Fairy C and Brownie C fences and lets the editor switch between them", async ({
@@ -18,7 +19,7 @@ test("recognizes Fairy C and Brownie C fences and lets the editor switch between
         "```brc\nmodule brownie_alias;\n```",
       ].join("\n\n"),
     );
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
 
   const codeBlocks = editor.locator("pre > code");
   await expect(codeBlocks).toHaveCount(4);
@@ -58,7 +59,7 @@ for (const mobile of [false, true]) {
       .fill(
         "안녕하세요\n\nREADME.md\n\n**첫째  \n둘째**\n\n- 셋째\\\n  넷째\n\n> 다섯째  \n> 여섯째",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(editor.locator("p").first()).toHaveText("안녕하세요");
     await expect(editor.locator("p").nth(1)).toHaveText("README.md");
     await expect(editor.locator("br:not(.ProseMirror-trailingBreak)")).toHaveCount(3);

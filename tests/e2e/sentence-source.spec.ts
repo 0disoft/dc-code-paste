@@ -1,3 +1,5 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test } from "@playwright/test";
 
 type CapturedClipboard = typeof window & { copiedHtml: string };
@@ -28,15 +30,13 @@ for (const mobile of [false, true]) {
       .fill(
         "# 출처를 가까이\n\n**기억할 핵심** [문장의 기존 링크](https://example.com/original)\n\n내용을 설명하는 문장",
       );
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     const original = await editor.textContent();
     if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
     await page.getByRole("tab", { name: "전체 글", exact: true }).click();
     if (mobile) await page.keyboard.press("Escape");
     const sentence = editor.locator("p").first();
-    await sentence.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 0);
     await page
       .getByRole("toolbar", { name: "선택한 글자 도구", exact: true })
       .getByRole("button", { name: "문장 출처 연결", exact: true })
@@ -107,6 +107,7 @@ for (const mobile of [false, true]) {
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
     if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
+    await page.getByRole("tab", { name: "검토", exact: true }).click();
     await expect(href).toHaveValue("https://example.com/evidence");
     await expect(form.getByLabel("근거 원문", { exact: false })).toHaveValue(excerpt);
     await form.getByLabel("자료 이름", { exact: false }).fill("수정한 기록");

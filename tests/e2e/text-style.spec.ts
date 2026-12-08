@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
 
 test("keeps inline emphasis in the body font while code blocks use coding fonts", async ({
@@ -10,7 +11,7 @@ test("keeps inline emphasis in the body font while code blocks use coding fonts"
   await page
     .getByLabel("Markdown 원문")
     .fill("`LLM 가이드`를 참고하세요.\n\n```javascript\nconst value = 1;\n```");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
 
   const editor = page.locator(".article-editor");
   const inlineCode = editor.locator("p code");
@@ -40,7 +41,7 @@ test("shows inherited text size instead of the previous selection's size", async
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("# 서식 확인\n\n**꾸밀 문단**\n\n일반 문단");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor")).toBeFocused();
   const paragraphs = page.locator(".article-editor > p");
   await paragraphs.first().click();
@@ -79,7 +80,7 @@ test("sets, exports and restores body and selected fonts without losing links or
   await page
     .getByLabel("Markdown 원문")
     .fill("# 글꼴 확인\n\n**[꾸밀 문단](https://example.com)**\n\n일반 문단");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
 
   await page.getByRole("tab", { name: "전체 글", exact: true }).click();
   await page.getByLabel("본문 글꼴", { exact: true }).selectOption({ label: "명조" });

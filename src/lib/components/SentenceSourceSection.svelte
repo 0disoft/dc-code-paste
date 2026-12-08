@@ -60,7 +60,7 @@
     }
 </script>
 
-<section class="ui-section" aria-label="문장 출처">
+<div class="ui-section" role="region" aria-label="문장 출처">
     <span class="ui-section-title">문장 출처</span>
     {#if selection.canApply}
         <p class="source-sentence" aria-label="출처를 연결할 문장">{sentence}</p>
@@ -109,7 +109,7 @@
     </form>
     <p class="ui-hint">복사할 때 문장 뒤에 출처 링크를 표시합니다. 근거 원문은 이 편집기에서 문장을 눌러 확인합니다. 출처 연결·수정 또는 기준 갱신 시점의 구간과 비교합니다.</p>
     {/if}
-</section>
+</div>
 
 <style>
     .source-form { display: grid; gap: 12px; }

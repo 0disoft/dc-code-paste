@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { readActiveDraft } from "../fixtures/draft-browser";
 import { expect, test } from "@playwright/test";
 
@@ -17,7 +18,7 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill("# 이전 글\n\n되돌릴 본문");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(editor).toContainText("되돌릴 본문");
     if (mobile) await page.getByRole("button", { name: "블록 삽입 패널", exact: true }).click();
     await page.getByRole("tab", { name: "템플릿", exact: true }).click();

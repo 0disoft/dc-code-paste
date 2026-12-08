@@ -15,13 +15,14 @@
 
     type Props = {
         hidden?: boolean;
+        notesRequest?: number;
         onExit: () => void;
         onNavigate: (anchor: RelationAnchor, noteId: string) => void;
         onEditPurpose: () => void;
         onFragmentNavigate: (id: string) => void;
     };
 
-    let { hidden = false, onExit, onNavigate, onEditPurpose, onFragmentNavigate }: Props = $props();
+    let { hidden = false, notesRequest = 0, onExit, onNavigate, onEditPurpose, onFragmentNavigate }: Props = $props();
 
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
     const experiment = workspace.readingExperiment;
@@ -34,6 +35,7 @@
     let scroller = $state<HTMLElement>();
     let recapButton = $state<HTMLButtonElement>();
     let navigationRevision = 0;
+    $effect(() => { if (notesRequest) recapOpen = true; });
 
     const widths = [
         { value: "fit", label: "맞춤", width: "100%" },

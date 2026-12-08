@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { readActiveDraft, readWorkspaceRecord } from "../fixtures/draft-browser";
 import { readFile } from "node:fs/promises";
@@ -81,7 +82,7 @@ test("dismisses only the legacy warning and preserves a newer draft saved by ano
   await other.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await other.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await other.getByLabel("Markdown 원문").fill("# 다른 탭의 최신 초안");
-  await other.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(other);
   await expect
     .poll(async () => JSON.stringify(await readActiveDraft(other)))
     .toContain("다른 탭의 최신 초안");

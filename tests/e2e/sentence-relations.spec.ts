@@ -1,4 +1,7 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test, type Page } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 
 type ClipboardWindow = typeof window & { copiedDocuments: string[] };
 
@@ -8,7 +11,7 @@ async function setup(page: Page, markdown: string) {
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill(markdown);
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
   await page.reload();
   await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
@@ -18,25 +21,7 @@ async function setup(page: Page, markdown: string) {
 }
 
 async function select(page: Page, first: number, last = first) {
-  if (first === last) {
-    await page.locator(".article-editor > p").nth(first).click();
-    await expect(page.locator(".article-editor")).toBeFocused();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
-  } else {
-    await page.locator(".article-editor").focus();
-    await page.evaluate(
-      ({ first, last }) => {
-        const blocks = document.querySelectorAll(".article-editor > p");
-        const range = document.createRange();
-        range.setStart(blocks[first], 0);
-        range.setEnd(blocks[last], blocks[last].childNodes.length);
-        window.getSelection()!.removeAllRanges();
-        window.getSelection()!.addRange(range);
-      },
-      { first, last },
-    );
-  }
+  await selectEditorParagraphs(page, first, last);
   await expect(page.getByRole("toolbar", { name: "선택한 글자 도구", exact: true })).toBeVisible();
 }
 
@@ -52,6 +37,7 @@ async function begin(page: Page, first: number, kind = "condition", last = first
 }
 
 async function relations(page: Page) {
+  await page.locator(".article-editor").waitFor({ state: "attached" });
   const outline = page.getByRole("tab", { name: "글 구성", exact: true });
   if (!(await outline.isVisible()))
     await page.getByRole("button", { name: "블록 삽입 패널", exact: true }).click();
@@ -62,8 +48,10 @@ async function relations(page: Page) {
 
 async function blockAction(page: Page, name: string) {
   const action = page.getByRole("button", { name, exact: true });
-  if (!(await action.isVisible()))
+  const selection = page.getByRole("tab", { name: "선택한 블록", exact: true });
+  if (!(await selection.isVisible()))
     await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
+  await selection.click();
   await action.click();
 }
 
@@ -218,7 +206,7 @@ test("connects a multi-paragraph endpoint and navigates each part", async ({ pag
   await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
   await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
   await page.getByLabel("Markdown 원문").fill("# 新 글\n\n다른 문장");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   await expect(review).toHaveCount(0);
 });
 
@@ -315,8 +303,11 @@ for (const mobile of [false, true]) {
     await review.getByRole("button", { name: "조건 구간 1 비교에서 이동", exact: true }).click();
     await expect(editor).toBeFocused();
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("멀리 떨어진 조건");
-    await page.keyboard.press("Home");
-    await page.keyboard.press("ArrowRight");
+    // Move the editor caret inside the linked text without relying on native Home key behavior.
+    await editor.evaluate((element) => {
+      const tiptap = (element as HTMLElement & { editor: Editor }).editor;
+      tiptap.commands.setTextSelection(tiptap.state.selection.from + 1);
+    });
     await page.keyboard.insertText("고친 ");
     const edited = await editor.locator("p").last().textContent();
     await expect(review).toContainText(edited!);

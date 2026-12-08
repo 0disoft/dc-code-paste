@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test, type Page } from "@playwright/test";
 
 type CopyWindow = typeof window & { editorialCopy?: Record<string, string> };
@@ -30,7 +31,7 @@ for (const mobile of [false, true]) {
     await page
       .getByLabel("Markdown 원문")
       .fill(":::hero\n봄 여행 준비\n:::\n\n:::summary\n여권 챙기기\n:::");
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await expect(editor.locator(".dc-hero-block h1")).toHaveText("봄 여행 준비");
     await expect(editor.locator(".dc-hero-label")).toHaveCount(0);
     await expect(editor.locator(".dc-summary-box")).toHaveAttribute("data-label", "요약");
@@ -58,7 +59,7 @@ test("formats a selected title without sample content or a fabricated inspector 
   await expect(page.locator(".article-editor")).toBeVisible();
   await openTool(page, "Markdown");
   await page.getByLabel("Markdown 원문").fill("봄 여행 준비");
-  await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+  await reviewAndReplaceMarkdown(page);
   const editor = page.locator(".article-editor");
   await editor.click();
   await editor.press("Control+a");

@@ -1,6 +1,8 @@
 import type { Editor, JSONContent } from "@tiptap/core";
 import type { Node, Schema } from "@tiptap/pm/model";
 import { closeHistory } from "@tiptap/pm/history";
+import { Selection } from "@tiptap/pm/state";
+import type { Fragment } from "@tiptap/pm/model";
 import { Step, StepResult } from "@tiptap/pm/transform";
 import { normalizeDraftPreferences, type DraftPreferences } from "./draft-storage";
 
@@ -77,4 +79,15 @@ export function replaceDocumentWithPreferences(
   // Following typing must not merge with the replacement, even when it happens immediately.
   if (replaced) editor.view.dispatch(closeHistory(editor.state.tr));
   return replaced;
+}
+
+export function appendDocumentContent(editor: Editor, content: Fragment) {
+  const transaction = editor.state.tr;
+  const start = transaction.doc.content.size;
+  transaction.insert(start, content);
+  if (!transaction.docChanged) return false;
+  transaction.setSelection(Selection.near(transaction.doc.resolve(start), 1));
+  editor.view.dispatch(closeHistory(transaction).scrollIntoView());
+  editor.view.dispatch(closeHistory(editor.state.tr));
+  return true;
 }

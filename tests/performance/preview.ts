@@ -1,3 +1,4 @@
+import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { chromium, type Page } from "@playwright/test";
 
 const sizes = [30, 300, 1_000];
@@ -64,7 +65,7 @@ try {
     await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
     await page.getByRole("menuitem", { name: "Markdown", exact: true }).click();
     await page.getByLabel("Markdown 원문").fill(markdown(blocks));
-    await page.getByRole("button", { name: "Markdown 적용하기", exact: true }).click();
+    await reviewAndReplaceMarkdown(page);
     await editor.getByText(marker(0), { exact: true }).waitFor();
     const coldMs = await measurePreview(page, marker(0));
 

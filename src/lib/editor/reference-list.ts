@@ -88,10 +88,17 @@ function referenceItemFromLine(line: string): JSONContent | undefined {
   };
 }
 
-export function createReferenceListFromText(text: string): JSONContent | undefined {
+export function createReferenceListFromText(
+  text: string,
+  onSkipped?: (line: number) => void,
+): JSONContent | undefined {
   const items = text
     .split(/\r?\n/)
-    .map(referenceItemFromLine)
+    .map((line, index) => {
+      const item = referenceItemFromLine(line);
+      if (!item && line.trim()) onSkipped?.(index);
+      return item;
+    })
     .filter((item): item is JSONContent => item !== undefined);
 
   return items.length > 0

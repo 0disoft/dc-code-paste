@@ -749,6 +749,11 @@ a.ui-menu-item {
   visibility: visible;
 }
 
+/* WebKit can keep newly mounted controls hidden while the drawer opens. */
+.rail[data-drawer="true"][data-open="true"] > :is(.rail-head, .rail-scroll) {
+  visibility: visible;
+}
+
 /* Keep narrow prerendered pages collapsed before the client measures the viewport. */
 @media (max-width: 1100px) {
   .rail:not([data-drawer="true"]) {

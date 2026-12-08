@@ -40,6 +40,7 @@
         onEndReading: () => void;
         onEditPurpose: () => void;
         onOpenThoughtFragments: () => void;
+        onOpenReview: () => void;
     };
 
     let {
@@ -57,6 +58,7 @@
         onEndReading,
         onEditPurpose,
         onOpenThoughtFragments,
+        onOpenReview,
     }: Props = $props();
 
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
@@ -240,13 +242,15 @@
 
             <span class="ui-menu-sep" aria-hidden="true"></span>
 
+            <button class="ui-menu-item" type="button" role="menuitem" disabled={workspace.editorMountState !== "ready"} onclick={onOpenReview}><Check size={16} aria-hidden="true" /><span>글 검토</span></button>
+
             <button class="ui-menu-item" type="button" role="menuitem" aria-label={readingMode ? "읽어보기 끝내기" : "처음부터 읽어보기"} disabled={workspace.editorMountState !== "ready"} onclick={() => readingMode ? onEndReading() : onStartReading()}><Eye size={16} aria-hidden="true" /><span>{readingMode ? "읽어보기 끝내기" : "처음부터 읽어보기"}</span></button>
 
             <button class="ui-menu-item" class:is-active={focusMode} type="button" role="menuitemcheckbox" aria-label={focusMode ? "집중 모드 끝내기" : "집중해서 쓰기"} aria-checked={focusMode} onclick={onToggleFocusMode}>
                 <Focus size={16} aria-hidden="true" /><span>{focusMode ? "집중 모드 끝내기" : "집중해서 쓰기"}</span>
             </button>
 
-            <button class="ui-menu-item" type="button" role="menuitem" aria-label="마지막 복사 결과" disabled={!workspace.lastCopiedOutput} onclick={() => (workspace.isCopiedOutputOpen = true)}>
+            <button class="ui-menu-item" type="button" role="menuitem" aria-label="마지막 복사 결과" disabled={!workspace.lastCopiedOutput} onclick={() => workspace.openCopiedOutput()}>
                 <Clipboard size={16} aria-hidden="true" />
                 <span>마지막 복사 결과</span>
             </button>

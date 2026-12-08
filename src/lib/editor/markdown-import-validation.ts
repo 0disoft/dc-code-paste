@@ -7,6 +7,8 @@ import {
   type DraftPreferences,
 } from "./draft-storage.ts";
 
+export type MarkdownApplyMode = "replace" | "append" | "new";
+
 /** Validate the document that will actually be stored, including the insertion paragraph. */
 export function prepareMarkdownImportDocument(
   schema: Schema,
