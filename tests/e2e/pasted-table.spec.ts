@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { pasteRichText } from "../fixtures/clipboard-browser";
 import { expect, test } from "@playwright/test";
 
 test("blocks oversized clipboard HTML and dropped text before changing the editor", async ({
@@ -73,14 +74,7 @@ test("keeps exported layout wrappers out of pasted data tables", async ({ page }
   await reviewAndReplaceMarkdown(page);
   await expect(editor).toBeFocused();
   await page.keyboard.press("Control+a");
-  await editor.evaluate((element, source) => {
-    const data = new DataTransfer();
-    data.setData("text/html", source);
-    data.setData("text/plain", "글 제목 앞 문단 항목 값 수입 100 뒤 문단");
-    element.dispatchEvent(
-      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
-    );
-  }, html);
+  await pasteRichText(editor, html, "글 제목 앞 문단 항목 값 수입 100 뒤 문단");
   await expect(editor.locator("table")).toHaveCount(1);
   await expect(editor.locator("table th")).toHaveCount(2);
   await expect(editor.locator("p").filter({ hasText: "앞 문단" })).toBeVisible();
@@ -100,17 +94,11 @@ test("keeps layout text around a nested data table and expands row spans to the 
   await reviewAndReplaceMarkdown(page);
   await expect(editor).toBeFocused();
   await page.keyboard.press("Control+a");
-  await editor.evaluate((element) => {
-    const data = new DataTransfer();
-    data.setData(
-      "text/html",
-      '<table role="presentation"><tr><td><p>앞 문단</p><table><tbody><tr><th rowspan="0">분기</th><td><div>첫째</div><div>둘째</div></td></tr><tr><td>세 번째</td></tr></tbody></table><p>뒤 문단</p></td></tr></table>',
-    );
-    data.setData("text/plain", "앞 문단 분기 첫째 둘째 세 번째 뒤 문단");
-    element.dispatchEvent(
-      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
-    );
-  });
+  await pasteRichText(
+    editor,
+    '<table role="presentation"><tr><td><p>앞 문단</p><table><tbody><tr><th rowspan="0">분기</th><td><div>첫째</div><div>둘째</div></td></tr><tr><td>세 번째</td></tr></tbody></table><p>뒤 문단</p></td></tr></table>',
+    "앞 문단 분기 첫째 둘째 세 번째 뒤 문단",
+  );
   await expect(editor.locator("table")).toHaveCount(1);
   await expect(editor.locator("th")).toHaveAttribute("rowspan", "2");
   await expect(
@@ -134,17 +122,11 @@ for (const mobile of [false, true]) {
     await reviewAndReplaceMarkdown(page);
     await expect(editor).toBeFocused();
     await page.keyboard.press("Control+a");
-    await editor.evaluate((element) => {
-      const data = new DataTransfer();
-      data.setData(
-        "text/html",
-        '<table><caption>월별 수입</caption><thead><tr><th rowspan="2">월</th><th colspan="2">금액</th></tr><tr><th>수입</th><th>지출</th></tr></thead><tbody><tr><td>10월</td><td><p><strong><span style="color:rgb(37,99,235)">100</span></strong></p><p>만원</p></td><td><a href="https://example.com/source">20</a></td></tr><tr><td>11월</td><td>150</td><td>30</td></tr></tbody></table>',
-      );
-      data.setData("text/plain", "월별 수입 월 금액 수입 지출 10월 100 만원 20 11월 150 30");
-      element.dispatchEvent(
-        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
-      );
-    });
+    await pasteRichText(
+      editor,
+      '<table><caption>월별 수입</caption><thead><tr><th rowspan="2">월</th><th colspan="2">금액</th></tr><tr><th>수입</th><th>지출</th></tr></thead><tbody><tr><td>10월</td><td><p><strong><span style="color:rgb(37,99,235)">100</span></strong></p><p>만원</p></td><td><a href="https://example.com/source">20</a></td></tr><tr><td>11월</td><td>150</td><td>30</td></tr></tbody></table>',
+      "월별 수입 월 금액 수입 지출 10월 100 만원 20 11월 150 30",
+    );
     const table = editor.locator("table.dc-data-table");
     await expect(table).toBeVisible();
     await expect(table.locator("tr")).toHaveCount(4);

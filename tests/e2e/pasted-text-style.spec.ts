@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { pasteRichText } from "../fixtures/clipboard-browser";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -15,17 +16,11 @@ for (const mobile of [false, true]) {
     await reviewAndReplaceMarkdown(page);
     await expect(editor).toBeFocused();
     await page.keyboard.press("Control+a");
-    await editor.evaluate((element) => {
-      const data = new DataTransfer();
-      data.setData(
-        "text/html",
-        '<p><strong><span style="color:rgb(37,99,235);font-family:Georgia;font-size:22px">가져온 글</span></strong> <a href="https://example.com/source">출처</a></p>',
-      );
-      data.setData("text/plain", "가져온 글 출처");
-      element.dispatchEvent(
-        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
-      );
-    });
+    await pasteRichText(
+      editor,
+      '<p><strong><span style="color:rgb(37,99,235);font-family:Georgia;font-size:22px">가져온 글</span></strong> <a href="https://example.com/source">출처</a></p>',
+      "가져온 글 출처",
+    );
     const span = editor.locator("span").filter({ hasText: "가져온 글" });
     await expect(span).toHaveCSS("color", "rgb(37, 99, 235)");
     await expect(span).toHaveCSS("font-family", "Georgia");
