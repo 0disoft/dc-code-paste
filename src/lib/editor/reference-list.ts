@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { parseMarkdownLinkLine } from "#lib/editor/markdown-inline.ts";
 import { normalizeEditableLinkHref } from "./link";
 
 const defaultReferenceItems = [
@@ -50,6 +51,15 @@ function referenceItemFromLine(line: string): JSONContent | undefined {
 
   if (!trimmed) {
     return undefined;
+  }
+
+  const parsedLink = parseMarkdownLinkLine(trimmed);
+  if (parsedLink) {
+    return {
+      type: "referenceItem",
+      attrs: { href: parsedLink.href },
+      content: [{ type: "text", text: parsedLink.label }],
+    };
   }
 
   const markdownLink = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(trimmed);

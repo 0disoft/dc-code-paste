@@ -1,56 +1,8 @@
-import {
-  createHighlighterCore,
-  type HighlighterCore,
-  type LanguageInput,
-  type LanguageRegistration,
-  type ThemeInput,
-} from "shiki/core";
+import { createHighlighterCore, type HighlighterCore, type ThemeInput } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import { renderDcHtml, type DcLineDecoration } from "#lib/dc/render-dc-html.ts";
 import { highlightedLineIndexes } from "#lib/highlighter/highlight-lines.ts";
-import { shikiLanguageFor, type DcLanguageId, type DcThemeId } from "./catalog";
-
-const languageInputs: Record<DcLanguageId, LanguageInput> = {
-  c: () => import("@shikijs/langs/c").then((module) => module.default),
-  cpp: () => import("@shikijs/langs/cpp").then((module) => module.default),
-  // From 0disoft/fairyc's VS Code extension at cd2d6a6e (see static/licenses/fairy-c-textmate.txt).
-  fairyc: () =>
-    import("./grammars/fairyc.tmLanguage.json").then(
-      (module) => ({ ...module.default, name: "fairyc" }) as LanguageRegistration,
-    ),
-  browniec: () => import("./grammars/browniec.tmLanguage.json").then((module) => module.default),
-  csharp: () => import("@shikijs/langs/csharp").then((module) => module.default),
-  asm: () => import("@shikijs/langs/asm").then((module) => module.default),
-  javascript: () => import("@shikijs/langs/javascript").then((module) => module.default),
-  typescript: () => import("@shikijs/langs/typescript").then((module) => module.default),
-  jsx: () => import("@shikijs/langs/jsx").then((module) => module.default),
-  tsx: () => import("@shikijs/langs/tsx").then((module) => module.default),
-  svelte: () => import("@shikijs/langs/svelte").then((module) => module.default),
-  astro: () => import("@shikijs/langs/astro").then((module) => module.default),
-  html: () => import("@shikijs/langs/html").then((module) => module.default),
-  css: () => import("@shikijs/langs/css").then((module) => module.default),
-  tailwind: () => import("@shikijs/langs/html").then((module) => module.default),
-  unocss: () => import("@shikijs/langs/html").then((module) => module.default),
-  php: () => import("@shikijs/langs/php").then((module) => module.default),
-  json: () => import("@shikijs/langs/json").then((module) => module.default),
-  yaml: () => import("@shikijs/langs/yaml").then((module) => module.default),
-  toml: () => import("@shikijs/langs/toml").then((module) => module.default),
-  sql: () => import("@shikijs/langs/sql").then((module) => module.default),
-  markdown: () => import("@shikijs/langs/markdown").then((module) => module.default),
-  mermaid: () => import("@shikijs/langs/mermaid").then((module) => module.default),
-  diff: () => import("@shikijs/langs/diff").then((module) => module.default),
-  patch: () => import("@shikijs/langs/diff").then((module) => module.default),
-  bash: () => import("@shikijs/langs/bash").then((module) => module.default),
-  python: () => import("@shikijs/langs/python").then((module) => module.default),
-  java: () => import("@shikijs/langs/java").then((module) => module.default),
-  go: () => import("@shikijs/langs/go").then((module) => module.default),
-  rust: () => import("@shikijs/langs/rust").then((module) => module.default),
-  haskell: () => import("@shikijs/langs/haskell").then((module) => module.default),
-  scala: () => import("@shikijs/langs/scala").then((module) => module.default),
-  zig: () => import("@shikijs/langs/zig").then((module) => module.default),
-  julia: () => import("@shikijs/langs/julia").then((module) => module.default),
-  mojo: () => import("@shikijs/langs/mojo").then((module) => module.default),
-};
+import { languageDefinition, shikiLanguageFor, type DcLanguageId, type DcThemeId } from "./catalog";
 
 const themeInputs: Record<DcThemeId, ThemeInput> = {
   "github-dark": () => import("@shikijs/themes/github-dark").then((module) => module.default),
@@ -145,10 +97,12 @@ function loadLanguage(highlighter: HighlighterCore, language: DcLanguageId): Pro
     return existing;
   }
 
-  const loading = highlighter.loadLanguage(languageInputs[language]).catch((error: unknown) => {
-    languagePromises.delete(shikiLanguage);
-    throw error;
-  });
+  const loading = highlighter
+    .loadLanguage(languageDefinition(language).loadGrammar)
+    .catch((error: unknown) => {
+      languagePromises.delete(shikiLanguage);
+      throw error;
+    });
 
   languagePromises.set(shikiLanguage, loading);
   return loading;

@@ -1,5 +1,23 @@
-type SupportedLanguage = {
-  readonly id: string;
+import type { LanguageInput, LanguageRegistration } from "shiki/core";
+import type { EditorKeywordProfile } from "#lib/editor/editor-code-keywords.ts";
+
+export type EditorHighlightProfile = {
+  readonly keywords?: EditorKeywordProfile;
+  readonly caseInsensitiveKeywords?: boolean;
+  readonly lineComments?: readonly string[];
+  readonly blockComment?: boolean;
+  readonly markdown?: boolean;
+};
+
+const slashComments = { lineComments: ["//"], blockComment: true } as const;
+const loadHtml = () => import("@shikijs/langs/html").then((module) => module.default);
+const loadDiff = () => import("@shikijs/langs/diff").then((module) => module.default);
+
+type SupportedLanguage<Id extends string = string> = {
+  readonly id: Id;
+  readonly aliases?: readonly string[];
+  readonly loadGrammar: Extract<LanguageInput, () => unknown>;
+  readonly editor?: EditorHighlightProfile;
   readonly label: string;
   readonly group: SupportedLanguageGroupId;
   readonly shikiLanguage?: string;
@@ -18,41 +36,273 @@ export const supportedLanguageGroupLabels = {
 } as const satisfies Record<SupportedLanguageGroupId, string>;
 
 export const supportedLanguages = [
-  { id: "c", label: "C", group: "native" },
-  { id: "cpp", label: "C++", group: "native" },
-  { id: "fairyc", label: "Fairy C", group: "native" },
-  { id: "browniec", label: "Brownie C", group: "native" },
-  { id: "csharp", label: "C#", group: "native" },
-  { id: "asm", label: "Assembly", group: "native" },
-  { id: "rust", label: "Rust", group: "native" },
-  { id: "zig", label: "Zig", group: "native" },
-  { id: "javascript", label: "JavaScript", group: "web" },
-  { id: "typescript", label: "TypeScript", group: "web" },
-  { id: "jsx", label: "React JSX", group: "web" },
-  { id: "tsx", label: "React TSX", group: "web" },
-  { id: "svelte", label: "Svelte", group: "web" },
-  { id: "astro", label: "Astro", group: "web" },
-  { id: "html", label: "HTML", group: "web" },
-  { id: "css", label: "CSS", group: "web" },
-  { id: "tailwind", label: "Tailwind CSS", group: "web", shikiLanguage: "html" },
-  { id: "unocss", label: "UnoCSS", group: "web", shikiLanguage: "html" },
-  { id: "php", label: "PHP", group: "web" },
-  { id: "json", label: "JSON", group: "data" },
-  { id: "yaml", label: "YAML", group: "data" },
-  { id: "toml", label: "TOML", group: "data" },
-  { id: "sql", label: "SQL", group: "data" },
-  { id: "markdown", label: "Markdown", group: "docs" },
-  { id: "mermaid", label: "Mermaid", group: "docs" },
-  { id: "diff", label: "Diff", group: "diff" },
-  { id: "patch", label: "Patch", group: "diff", shikiLanguage: "diff" },
-  { id: "bash", label: "Bash", group: "script" },
-  { id: "python", label: "Python", group: "script" },
-  { id: "java", label: "Java", group: "general" },
-  { id: "go", label: "Go", group: "general" },
-  { id: "haskell", label: "Haskell", group: "general" },
-  { id: "scala", label: "Scala", group: "general" },
-  { id: "julia", label: "Julia", group: "general" },
-  { id: "mojo", label: "Mojo", group: "general" },
+  {
+    id: "c",
+    label: "C",
+    group: "native",
+    loadGrammar: () => import("@shikijs/langs/c").then((module) => module.default),
+    editor: { ...slashComments, keywords: "c" },
+  },
+  {
+    id: "cpp",
+    label: "C++",
+    group: "native",
+    aliases: ["c++", "cc"],
+    loadGrammar: () => import("@shikijs/langs/cpp").then((module) => module.default),
+    editor: { ...slashComments, keywords: "cpp" },
+  },
+  // Fairy C grammar attribution is in static/licenses/fairy-c-textmate.txt.
+  {
+    id: "fairyc",
+    label: "Fairy C",
+    group: "native",
+    aliases: ["fy"],
+    loadGrammar: () =>
+      import("./grammars/fairyc.tmLanguage.json").then(
+        (module) => ({ ...module.default, name: "fairyc" }) as LanguageRegistration,
+      ),
+    editor: { ...slashComments, keywords: "fairyc" },
+  },
+  {
+    id: "browniec",
+    label: "Brownie C",
+    group: "native",
+    aliases: ["brc"],
+    loadGrammar: () =>
+      import("./grammars/browniec.tmLanguage.json").then((module) => module.default),
+    editor: { ...slashComments, keywords: "browniec" },
+  },
+  {
+    id: "csharp",
+    label: "C#",
+    group: "native",
+    aliases: ["c#", "cs"],
+    loadGrammar: () => import("@shikijs/langs/csharp").then((module) => module.default),
+    editor: { ...slashComments },
+  },
+  {
+    id: "asm",
+    label: "Assembly",
+    group: "native",
+    aliases: ["assembly", "nasm", "yasm"],
+    loadGrammar: () => import("@shikijs/langs/asm").then((module) => module.default),
+    editor: { lineComments: [";", "#"], keywords: "asm" },
+  },
+  {
+    id: "rust",
+    label: "Rust",
+    group: "native",
+    aliases: ["rs"],
+    loadGrammar: () => import("@shikijs/langs/rust").then((module) => module.default),
+    editor: { ...slashComments, keywords: "rust" },
+  },
+  {
+    id: "zig",
+    label: "Zig",
+    group: "native",
+    loadGrammar: () => import("@shikijs/langs/zig").then((module) => module.default),
+    editor: { ...slashComments },
+  },
+  {
+    id: "javascript",
+    label: "JavaScript",
+    group: "web",
+    aliases: ["js", "mjs"],
+    loadGrammar: () => import("@shikijs/langs/javascript").then((module) => module.default),
+    editor: { ...slashComments, keywords: "javascript" },
+  },
+  {
+    id: "typescript",
+    label: "TypeScript",
+    group: "web",
+    aliases: ["ts", "mts"],
+    loadGrammar: () => import("@shikijs/langs/typescript").then((module) => module.default),
+    editor: { ...slashComments, keywords: "typescript" },
+  },
+  {
+    id: "jsx",
+    label: "React JSX",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/jsx").then((module) => module.default),
+    editor: { ...slashComments, keywords: "typescript" },
+  },
+  {
+    id: "tsx",
+    label: "React TSX",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/tsx").then((module) => module.default),
+    editor: { ...slashComments, keywords: "typescript" },
+  },
+  {
+    id: "svelte",
+    label: "Svelte",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/svelte").then((module) => module.default),
+    editor: { lineComments: ["<!--"] },
+  },
+  {
+    id: "astro",
+    label: "Astro",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/astro").then((module) => module.default),
+    editor: { lineComments: ["<!--"] },
+  },
+  {
+    id: "html",
+    label: "HTML",
+    group: "web",
+    loadGrammar: loadHtml,
+    editor: { lineComments: ["<!--"] },
+  },
+  {
+    id: "css",
+    label: "CSS",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/css").then((module) => module.default),
+    editor: { blockComment: true },
+  },
+  {
+    id: "tailwind",
+    label: "Tailwind CSS",
+    group: "web",
+    shikiLanguage: "html",
+    loadGrammar: loadHtml,
+    editor: { lineComments: ["<!--"] },
+  },
+  {
+    id: "unocss",
+    label: "UnoCSS",
+    group: "web",
+    shikiLanguage: "html",
+    loadGrammar: loadHtml,
+    editor: { lineComments: ["<!--"] },
+  },
+  {
+    id: "php",
+    label: "PHP",
+    group: "web",
+    loadGrammar: () => import("@shikijs/langs/php").then((module) => module.default),
+  },
+  {
+    id: "json",
+    label: "JSON",
+    group: "data",
+    aliases: ["jsonc"],
+    loadGrammar: () => import("@shikijs/langs/json").then((module) => module.default),
+    editor: { keywords: "json" },
+  },
+  {
+    id: "yaml",
+    label: "YAML",
+    group: "data",
+    aliases: ["yml"],
+    loadGrammar: () => import("@shikijs/langs/yaml").then((module) => module.default),
+    editor: { lineComments: ["#"], keywords: "yaml" },
+  },
+  {
+    id: "toml",
+    label: "TOML",
+    group: "data",
+    loadGrammar: () => import("@shikijs/langs/toml").then((module) => module.default),
+    editor: { lineComments: ["#"], keywords: "toml" },
+  },
+  {
+    id: "sql",
+    label: "SQL",
+    group: "data",
+    aliases: ["mysql", "postgres", "postgresql", "sqlite", "sqlite3", "mssql"],
+    loadGrammar: () => import("@shikijs/langs/sql").then((module) => module.default),
+    editor: { lineComments: ["--"], caseInsensitiveKeywords: true, keywords: "sql" },
+  },
+  {
+    id: "markdown",
+    label: "Markdown",
+    group: "docs",
+    aliases: ["md", "mdx"],
+    loadGrammar: () => import("@shikijs/langs/markdown").then((module) => module.default),
+    editor: { markdown: true },
+  },
+  {
+    id: "mermaid",
+    label: "Mermaid",
+    group: "docs",
+    aliases: ["mmd"],
+    loadGrammar: () => import("@shikijs/langs/mermaid").then((module) => module.default),
+    editor: { lineComments: ["%%"], keywords: "mermaid" },
+  },
+  {
+    id: "diff",
+    label: "Diff",
+    group: "diff",
+    aliases: ["udiff"],
+    loadGrammar: loadDiff,
+  },
+  {
+    id: "patch",
+    label: "Patch",
+    group: "diff",
+    shikiLanguage: "diff",
+    loadGrammar: loadDiff,
+  },
+  {
+    id: "bash",
+    label: "Bash",
+    group: "script",
+    aliases: ["shell", "sh", "zsh"],
+    loadGrammar: () => import("@shikijs/langs/bash").then((module) => module.default),
+    editor: { lineComments: ["#"], keywords: "bash" },
+  },
+  {
+    id: "python",
+    label: "Python",
+    group: "script",
+    aliases: ["py"],
+    loadGrammar: () => import("@shikijs/langs/python").then((module) => module.default),
+    editor: { lineComments: ["#"], keywords: "python" },
+  },
+  {
+    id: "java",
+    label: "Java",
+    group: "general",
+    loadGrammar: () => import("@shikijs/langs/java").then((module) => module.default),
+    editor: { ...slashComments, keywords: "java" },
+  },
+  {
+    id: "go",
+    label: "Go",
+    group: "general",
+    loadGrammar: () => import("@shikijs/langs/go").then((module) => module.default),
+    editor: { ...slashComments, keywords: "go" },
+  },
+  {
+    id: "haskell",
+    label: "Haskell",
+    group: "general",
+    aliases: ["hs"],
+    loadGrammar: () => import("@shikijs/langs/haskell").then((module) => module.default),
+    editor: { lineComments: ["--"] },
+  },
+  {
+    id: "scala",
+    label: "Scala",
+    group: "general",
+    loadGrammar: () => import("@shikijs/langs/scala").then((module) => module.default),
+    editor: { ...slashComments },
+  },
+  {
+    id: "julia",
+    label: "Julia",
+    group: "general",
+    loadGrammar: () => import("@shikijs/langs/julia").then((module) => module.default),
+    editor: { ...slashComments },
+  },
+  {
+    id: "mojo",
+    label: "Mojo",
+    group: "general",
+    loadGrammar: () => import("@shikijs/langs/mojo").then((module) => module.default),
+    editor: { ...slashComments },
+  },
 ] as const satisfies readonly SupportedLanguage[];
 
 export const supportedLanguageGroups = Object.entries(supportedLanguageGroupLabels)
@@ -108,8 +358,24 @@ export type DcThemeId = (typeof supportedThemes)[number]["id"];
 export const defaultLanguage: DcLanguageId = "cpp";
 export const defaultTheme: DcThemeId = "catppuccin-mocha";
 
+const languageById = new Map<string, SupportedLanguage<DcLanguageId>>();
+const languageByFence = new Map<string, DcLanguageId>();
+for (const entry of supportedLanguages as readonly SupportedLanguage<DcLanguageId>[]) {
+  languageById.set(entry.id, entry);
+  languageByFence.set(entry.id, entry.id);
+  for (const alias of entry.aliases ?? []) languageByFence.set(alias, entry.id);
+}
+
 export function isSupportedLanguage(value: string): value is DcLanguageId {
-  return supportedLanguages.some((language) => language.id === value);
+  return languageById.has(value);
+}
+
+export function languageDefinition(id: DcLanguageId): SupportedLanguage<DcLanguageId> {
+  return languageById.get(id)!;
+}
+
+export function resolveMarkdownLanguage(value: string | undefined): DcLanguageId | undefined {
+  return value === undefined ? undefined : languageByFence.get(value.trim().toLowerCase());
 }
 
 export function isSupportedTheme(value: string): value is DcThemeId {
@@ -117,8 +383,5 @@ export function isSupportedTheme(value: string): value is DcThemeId {
 }
 
 export function shikiLanguageFor(language: DcLanguageId): string {
-  const selected: SupportedLanguage | undefined = supportedLanguages.find(
-    (item) => item.id === language,
-  );
-  return selected?.shikiLanguage ?? language;
+  return languageDefinition(language).shikiLanguage ?? language;
 }

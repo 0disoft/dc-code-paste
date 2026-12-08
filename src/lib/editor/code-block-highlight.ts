@@ -1,7 +1,13 @@
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { isSupportedLanguage, type DcLanguageId } from "#lib/highlighter/catalog.ts";
+import { keywordSets } from "#lib/editor/editor-code-keywords.ts";
+import {
+  isSupportedLanguage,
+  languageDefinition,
+  type DcLanguageId,
+  type EditorHighlightProfile,
+} from "#lib/highlighter/catalog.ts";
 import { highlightedLineIndexes } from "#lib/highlighter/highlight-lines.ts";
 
 export type EditorCodeTokenKind = "comment" | "string" | "keyword" | "number" | "function";
@@ -26,582 +32,6 @@ type CodeLineDecorationAttrs = {
   additionLines?: unknown;
   deletionLines?: unknown;
 };
-
-const keywordSets: Partial<Record<DcLanguageId, readonly string[]>> = {
-  fairyc: [
-    "as",
-    "assert",
-    "bool",
-    "break",
-    "case",
-    "cleanup",
-    "const",
-    "continue",
-    "CStr",
-    "defer",
-    "discard",
-    "else",
-    "enum",
-    "extern",
-    "false",
-    "fn",
-    "for",
-    "i32",
-    "i64",
-    "if",
-    "import",
-    "in",
-    "let",
-    "module",
-    "mut",
-    "null",
-    "ptr",
-    "pub",
-    "ref",
-    "region",
-    "resource",
-    "return",
-    "str",
-    "struct",
-    "switch",
-    "true",
-    "u8",
-    "u32",
-    "unsafe",
-    "usize",
-    "var",
-    "void",
-    "while",
-  ],
-  browniec: [
-    "as",
-    "bool",
-    "break",
-    "Buffer",
-    "case",
-    "continue",
-    "else",
-    "enum",
-    "extern",
-    "false",
-    "fn",
-    "for",
-    "i32",
-    "i64",
-    "if",
-    "import",
-    "let",
-    "module",
-    "mut",
-    "null",
-    "Option",
-    "pub",
-    "ref",
-    "resource",
-    "Result",
-    "return",
-    "struct",
-    "switch",
-    "true",
-    "u8",
-    "u32",
-    "unsafe",
-    "usize",
-    "var",
-    "void",
-    "while",
-  ],
-  c: [
-    "auto",
-    "break",
-    "case",
-    "char",
-    "const",
-    "continue",
-    "default",
-    "do",
-    "double",
-    "else",
-    "enum",
-    "extern",
-    "float",
-    "for",
-    "goto",
-    "if",
-    "inline",
-    "int",
-    "long",
-    "register",
-    "return",
-    "short",
-    "signed",
-    "sizeof",
-    "static",
-    "struct",
-    "switch",
-    "typedef",
-    "union",
-    "unsigned",
-    "void",
-    "volatile",
-    "while",
-  ],
-  cpp: [
-    "alignas",
-    "auto",
-    "bool",
-    "break",
-    "case",
-    "catch",
-    "char",
-    "class",
-    "concept",
-    "const",
-    "constexpr",
-    "continue",
-    "decltype",
-    "default",
-    "do",
-    "double",
-    "else",
-    "enum",
-    "explicit",
-    "false",
-    "float",
-    "for",
-    "if",
-    "inline",
-    "int",
-    "long",
-    "namespace",
-    "new",
-    "noexcept",
-    "nullptr",
-    "private",
-    "protected",
-    "public",
-    "return",
-    "short",
-    "sizeof",
-    "static",
-    "struct",
-    "switch",
-    "template",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typename",
-    "using",
-    "void",
-    "while",
-  ],
-  javascript: [
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "from",
-    "function",
-    "if",
-    "import",
-    "in",
-    "instanceof",
-    "let",
-    "new",
-    "null",
-    "of",
-    "return",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typeof",
-    "undefined",
-    "var",
-    "void",
-    "while",
-    "yield",
-  ],
-  typescript: [
-    "abstract",
-    "as",
-    "async",
-    "await",
-    "boolean",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "declare",
-    "default",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "from",
-    "function",
-    "if",
-    "implements",
-    "import",
-    "in",
-    "interface",
-    "keyof",
-    "let",
-    "module",
-    "namespace",
-    "never",
-    "new",
-    "null",
-    "number",
-    "of",
-    "private",
-    "protected",
-    "public",
-    "readonly",
-    "return",
-    "string",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "type",
-    "typeof",
-    "undefined",
-    "unknown",
-    "var",
-    "void",
-    "while",
-  ],
-  go: [
-    "break",
-    "case",
-    "chan",
-    "const",
-    "continue",
-    "default",
-    "defer",
-    "else",
-    "fallthrough",
-    "for",
-    "func",
-    "go",
-    "goto",
-    "if",
-    "import",
-    "interface",
-    "map",
-    "package",
-    "range",
-    "return",
-    "select",
-    "struct",
-    "switch",
-    "type",
-    "var",
-  ],
-  java: [
-    "abstract",
-    "boolean",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "default",
-    "do",
-    "else",
-    "enum",
-    "extends",
-    "false",
-    "final",
-    "finally",
-    "for",
-    "if",
-    "implements",
-    "import",
-    "instanceof",
-    "interface",
-    "new",
-    "null",
-    "private",
-    "protected",
-    "public",
-    "return",
-    "static",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "void",
-    "while",
-  ],
-  python: [
-    "and",
-    "as",
-    "assert",
-    "async",
-    "await",
-    "break",
-    "class",
-    "continue",
-    "def",
-    "del",
-    "elif",
-    "else",
-    "except",
-    "False",
-    "finally",
-    "for",
-    "from",
-    "global",
-    "if",
-    "import",
-    "in",
-    "is",
-    "lambda",
-    "None",
-    "nonlocal",
-    "not",
-    "or",
-    "pass",
-    "raise",
-    "return",
-    "True",
-    "try",
-    "while",
-    "with",
-    "yield",
-  ],
-  rust: [
-    "as",
-    "async",
-    "await",
-    "break",
-    "const",
-    "continue",
-    "crate",
-    "else",
-    "enum",
-    "extern",
-    "false",
-    "fn",
-    "for",
-    "if",
-    "impl",
-    "in",
-    "let",
-    "loop",
-    "match",
-    "mod",
-    "move",
-    "mut",
-    "pub",
-    "ref",
-    "return",
-    "self",
-    "Self",
-    "static",
-    "struct",
-    "super",
-    "trait",
-    "true",
-    "type",
-    "unsafe",
-    "use",
-    "where",
-    "while",
-  ],
-  bash: [
-    "case",
-    "do",
-    "done",
-    "elif",
-    "else",
-    "esac",
-    "fi",
-    "for",
-    "function",
-    "if",
-    "in",
-    "select",
-    "then",
-    "until",
-    "while",
-  ],
-  json: ["false", "null", "true"],
-  yaml: ["false", "null", "off", "on", "true", "yes", "no"],
-  toml: ["false", "true"],
-  mermaid: [
-    "activate",
-    "alt",
-    "and",
-    "class",
-    "classDef",
-    "click",
-    "deactivate",
-    "else",
-    "end",
-    "erDiagram",
-    "flowchart",
-    "gantt",
-    "gitGraph",
-    "graph",
-    "journey",
-    "loop",
-    "mindmap",
-    "note",
-    "opt",
-    "participant",
-    "pie",
-    "quadrantChart",
-    "sequenceDiagram",
-    "stateDiagram",
-    "stateDiagram-v2",
-    "subgraph",
-    "timeline",
-  ],
-  sql: [
-    "add",
-    "alter",
-    "and",
-    "as",
-    "asc",
-    "between",
-    "by",
-    "case",
-    "create",
-    "delete",
-    "desc",
-    "distinct",
-    "drop",
-    "else",
-    "end",
-    "exists",
-    "false",
-    "from",
-    "group",
-    "having",
-    "in",
-    "inner",
-    "insert",
-    "into",
-    "is",
-    "join",
-    "left",
-    "like",
-    "limit",
-    "not",
-    "null",
-    "on",
-    "or",
-    "order",
-    "outer",
-    "right",
-    "select",
-    "set",
-    "table",
-    "then",
-    "true",
-    "union",
-    "update",
-    "values",
-    "when",
-    "where",
-  ],
-  asm: [
-    "add",
-    "and",
-    "bits",
-    "bss",
-    "call",
-    "cmp",
-    "data",
-    "db",
-    "dd",
-    "dec",
-    "dq",
-    "dw",
-    "equ",
-    "extern",
-    "global",
-    "idiv",
-    "imul",
-    "inc",
-    "int",
-    "je",
-    "jg",
-    "jge",
-    "jl",
-    "jle",
-    "jmp",
-    "jne",
-    "lea",
-    "mov",
-    "mul",
-    "nop",
-    "not",
-    "or",
-    "pop",
-    "push",
-    "ret",
-    "section",
-    "shl",
-    "shr",
-    "sub",
-    "syscall",
-    "text",
-    "xor",
-  ],
-};
-
-const cFamilyLanguages = new Set<DcLanguageId>([
-  "c",
-  "cpp",
-  "fairyc",
-  "browniec",
-  "csharp",
-  "java",
-  "javascript",
-  "typescript",
-  "jsx",
-  "tsx",
-  "go",
-  "rust",
-  "scala",
-  "zig",
-  "julia",
-  "mojo",
-]);
-
-const hashCommentLanguages = new Set<DcLanguageId>(["bash", "python", "yaml", "toml"]);
-
-const htmlLikeLanguages = new Set<DcLanguageId>(["html", "svelte", "astro", "tailwind", "unocss"]);
-
-const cssLikeLanguages = new Set<DcLanguageId>(["css"]);
 
 type ProtectedRange = {
   from: number;
@@ -651,59 +81,6 @@ function cloneTokens(tokens: readonly EditorCodeToken[]): EditorCodeToken[] {
   return tokens.map((token) => ({ ...token }));
 }
 
-function keywordRegexFor(language: DcLanguageId): RegExp | undefined {
-  const languageKeywords =
-    keywordSets[language] ??
-    (language === "jsx" || language === "tsx" ? keywordSets.typescript : undefined);
-
-  if (!languageKeywords || languageKeywords.length === 0) {
-    return undefined;
-  }
-
-  return new RegExp(`\\b(${languageKeywords.join("|")})\\b`, language === "sql" ? "gi" : "g");
-}
-
-function keywordSetFor(language: DcLanguageId): ReadonlySet<string> {
-  const languageKeywords =
-    keywordSets[language] ??
-    (language === "jsx" || language === "tsx" ? keywordSets.typescript : undefined) ??
-    [];
-
-  return new Set(languageKeywords);
-}
-
-function lineCommentPrefixes(language: DcLanguageId): readonly string[] {
-  if (language === "asm") {
-    return [";", "#"];
-  }
-
-  if (hashCommentLanguages.has(language)) {
-    return ["#"];
-  }
-
-  if (language === "haskell" || language === "sql") {
-    return ["--"];
-  }
-
-  if (language === "mermaid") {
-    return ["%%"];
-  }
-
-  if (cFamilyLanguages.has(language)) {
-    return ["//"];
-  }
-
-  return [];
-}
-
-function blockCommentDelimiter(
-  language: DcLanguageId,
-): { open: string; close: string } | undefined {
-  return cFamilyLanguages.has(language) || cssLikeLanguages.has(language)
-    ? { open: "/*", close: "*/" }
-    : undefined;
-}
-
 function pushToken(
   tokens: EditorCodeToken[],
   protectedRanges: ProtectedRange[],
@@ -717,32 +94,18 @@ function pushToken(
   protectedRanges.push({ from: token.from, to: token.to });
 }
 
-function findLineCommentStart(line: string, index: number, language: DcLanguageId): number {
-  for (const prefix of lineCommentPrefixes(language)) {
-    if (line.startsWith(prefix, index)) {
-      return index;
-    }
-  }
-
-  if (htmlLikeLanguages.has(language) && line.startsWith("<!--", index)) {
-    return index;
-  }
-
-  return -1;
-}
-
 function scanProtectedTokens(
   line: string,
   lineOffset: number,
-  language: DcLanguageId,
+  profile: EditorHighlightProfile | undefined,
   tokens: EditorCodeToken[],
   protectedRanges: ProtectedRange[],
 ): void {
   let index = 0;
+  const lineComments = profile?.lineComments ?? [];
 
   while (index < line.length) {
-    const commentStart = findLineCommentStart(line, index, language);
-    if (commentStart === index) {
+    if (lineComments.some((prefix) => line.startsWith(prefix, index))) {
       pushToken(tokens, protectedRanges, {
         from: lineOffset + index,
         to: lineOffset + line.length,
@@ -751,10 +114,9 @@ function scanProtectedTokens(
       return;
     }
 
-    const blockComment = blockCommentDelimiter(language);
-    if (blockComment && line.startsWith(blockComment.open, index)) {
-      const commentEnd = line.indexOf(blockComment.close, index + blockComment.open.length);
-      const to = commentEnd === -1 ? line.length : commentEnd + blockComment.close.length;
+    if (profile?.blockComment && line.startsWith("/*", index)) {
+      const commentEnd = line.indexOf("*/", index + 2);
+      const to = commentEnd === -1 ? line.length : commentEnd + 2;
 
       pushToken(tokens, protectedRanges, {
         from: lineOffset + index,
@@ -865,12 +227,10 @@ function scanMarkdownTokens(
 function scanFunctionTokens(
   line: string,
   lineOffset: number,
-  language: DcLanguageId,
+  keywords: ReadonlySet<string>,
   protectedRanges: readonly ProtectedRange[],
   tokens: EditorCodeToken[],
 ): void {
-  const keywords = keywordSetFor(language);
-
   for (const match of line.matchAll(/\b[A-Za-z_][\w$]*(?=\s*\()/g)) {
     if (match.index === undefined) {
       continue;
@@ -899,6 +259,12 @@ export function highlightCodeTokens(code: string, language: unknown): EditorCode
   }
 
   const tokens: EditorCodeToken[] = [];
+  const profile = languageDefinition(normalizedLanguage).editor;
+  const keywords = profile?.keywords ? keywordSets[profile.keywords] : [];
+  const keywordSet = new Set(keywords);
+  const keywordRegex = keywords.length
+    ? new RegExp(`\\b(${keywords.join("|")})\\b`, profile?.caseInsensitiveKeywords ? "gi" : "g")
+    : undefined;
   const lines = code.split("\n");
   let offset = 0;
 
@@ -908,13 +274,12 @@ export function highlightCodeTokens(code: string, language: unknown): EditorCode
       continue;
     }
     const protectedRanges: ProtectedRange[] = [];
-    scanProtectedTokens(line, offset, normalizedLanguage, tokens, protectedRanges);
+    scanProtectedTokens(line, offset, profile, tokens, protectedRanges);
 
-    if (normalizedLanguage === "markdown") {
+    if (profile?.markdown) {
       scanMarkdownTokens(line, offset, protectedRanges, tokens);
     }
 
-    const keywordRegex = keywordRegexFor(normalizedLanguage);
     if (keywordRegex) {
       scanRegexTokens(line, offset, protectedRanges, keywordRegex, "keyword", tokens);
     }
@@ -927,7 +292,7 @@ export function highlightCodeTokens(code: string, language: unknown): EditorCode
       "number",
       tokens,
     );
-    scanFunctionTokens(line, offset, normalizedLanguage, protectedRanges, tokens);
+    scanFunctionTokens(line, offset, keywordSet, protectedRanges, tokens);
 
     offset += line.length + 1;
   }

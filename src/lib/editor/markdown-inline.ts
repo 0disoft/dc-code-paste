@@ -27,6 +27,15 @@ function isEscaped(value: string, index: number): boolean {
   return backslashes % 2 === 1;
 }
 
+export function findInlineCodeEnd(value: string, start: number, length: number): number {
+  const runs = /`+/g;
+  runs.lastIndex = start + length;
+  for (let run = runs.exec(value); run; run = runs.exec(value)) {
+    if (run[0].length === length) return run.index;
+  }
+  return -1;
+}
+
 function findMatchingBracket(value: string, start: number, open: string, close: string): number {
   let depth = 1;
   for (let index = start; index < value.length; index += 1) {
@@ -110,7 +119,7 @@ function parseInlineSegment(
       continue;
     }
 
-    if (char === "\\" && next && /[\\`*_[\]()]/.test(next)) {
+    if (char === "\\" && next && /[!-/:-@[-`{-~]/.test(next)) {
       plain += next;
       index += 2;
       continue;
@@ -118,32 +127,37 @@ function parseInlineSegment(
 
     if (char === "`") {
       const run = /^`+/.exec(value.slice(index))?.[0] ?? "`";
-      let end = value.indexOf(run, index + run.length);
-      while (end >= 0 && (value[end + run.length] === "`" || isEscaped(value, end))) {
-        end = value.indexOf(run, end + run.length);
-      }
+      const end = findInlineCodeEnd(value, index, run.length);
       if (end > index + run.length) {
+        const raw = value.slice(index + run.length, end).replace(/\n/g, " ");
+        const code = /^ .* $/.test(raw) && raw.trim() ? raw.slice(1, -1) : raw;
         flush();
-        appendNodes(
-          content,
-          [{ type: "text", text: value.slice(index + run.length, end).replace(/\n/g, " ") }],
-          {
-            type: "code",
-          },
-        );
+        appendNodes(content, [{ type: "text", text: code }], {
+          type: "code",
+        });
         index = end + run.length;
         continue;
       }
+      plain += run;
+      index += run.length;
+      continue;
     }
 
     if (char === "[") {
       const labelEnd = findMatchingBracket(value, index + 1, "[", "]");
       if (labelEnd >= 0 && value[labelEnd + 1] === "(") {
-        const urlEnd = findMatchingBracket(value, labelEnd + 2, "(", ")");
+        const urlStart = labelEnd + 2;
+        const angleEnd = value[urlStart] === "<" ? value.indexOf(">", urlStart + 1) : -1;
+        const angleDestination = angleEnd >= 0 && value[angleEnd + 1] === ")";
+        const urlEnd = angleDestination
+          ? angleEnd + 1
+          : findMatchingBracket(value, urlStart, "(", ")");
         if (urlEnd >= 0) {
           const raw = value.slice(index, urlEnd + 1);
           const href = normalizeEditableLinkHref(
-            value.slice(labelEnd + 2, urlEnd).replace(/\\([()])/g, "$1"),
+            angleDestination
+              ? value.slice(urlStart + 1, angleEnd)
+              : value.slice(urlStart, urlEnd).replace(/\\([()])/g, "$1"),
           );
           flush();
           if (href) {
@@ -202,4 +216,19 @@ export function containsMarkdownInlineToken(value: string): boolean {
 
 export function parseMarkdownInline(value: string): JSONContent[] | undefined {
   return compactContent(parseInlineSegment(value).content);
+}
+
+export function parseMarkdownLinkLine(value: string) {
+  const parts = parseMarkdownInline(value.trim());
+  const href = parts?.[0]?.marks?.find((mark) => mark.type === "link")?.attrs?.href;
+  if (
+    typeof href !== "string" ||
+    !parts?.every(
+      (part) =>
+        part.type === "text" &&
+        part.marks?.some((mark) => mark.type === "link" && mark.attrs?.href === href),
+    )
+  )
+    return undefined;
+  return { href, label: parts.map((part) => part.text).join("") };
 }

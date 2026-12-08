@@ -29,6 +29,7 @@
         view: WorkspaceView;
         onSelectView: (view: WorkspaceView) => void;
         onShowHtmlSource: () => void;
+        onExportMarkdown: () => void;
         leftRailOpen: boolean;
         rightRailOpen: boolean;
         onToggleLeftRail: () => void;
@@ -47,6 +48,7 @@
         view,
         onSelectView,
         onShowHtmlSource,
+        onExportMarkdown,
         leftRailOpen,
         rightRailOpen,
         onToggleLeftRail,
@@ -264,6 +266,16 @@
             >
                 <Code2 size={16} aria-hidden="true" />
                 <span>HTML 원문 보기</span>
+            </button>
+            <button
+                class="ui-menu-item"
+                type="button"
+                role="menuitem"
+                disabled={workspace.editorMountState !== "ready"}
+                onclick={onExportMarkdown}
+            >
+                <FileText size={16} aria-hidden="true" />
+                <span>Markdown 내보내기</span>
             </button>
             <button
                 class="ui-menu-item"

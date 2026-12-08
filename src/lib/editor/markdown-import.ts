@@ -12,11 +12,20 @@ import { createHeroBlockFromText } from "#lib/editor/hero-block.ts";
 import { normalizeEditableLinkHref } from "#lib/editor/link.ts";
 import { createReferenceListFromText } from "#lib/editor/reference-list.ts";
 import { createSummaryBoxFromText } from "#lib/editor/summary-box.ts";
-import { createTutorialBlockFromText } from "#lib/editor/tutorial-block.ts";
-import { compactContent, parseMarkdownInline, textNode } from "#lib/editor/markdown-inline.ts";
+import {
+  createTutorialBlockFromText,
+  normalizeTutorialStepNumber,
+} from "#lib/editor/tutorial-block.ts";
+import {
+  compactContent,
+  findInlineCodeEnd,
+  parseMarkdownInline,
+  parseMarkdownLinkLine,
+  textNode,
+} from "#lib/editor/markdown-inline.ts";
 import {
   defaultLanguage,
-  isSupportedLanguage,
+  resolveMarkdownLanguage,
   type DcLanguageId,
 } from "#lib/highlighter/catalog.ts";
 import { normalizeCodeFilename } from "#lib/highlighter/code-block-metadata.ts";
@@ -27,6 +36,7 @@ import {
 
 type ListMarker = {
   indent: number;
+  contentIndent: number;
   type: "bulletList" | "orderedList";
   start: number;
   text: string;
@@ -69,8 +79,8 @@ function codeFenceOpen(line: string): CodeFence | undefined {
   const marker = match[1]?.[0] as "`" | "~";
   const info = match[2]?.trim() ?? "";
   if (marker === "`" && info.includes("`")) return undefined;
-  const [language, ...metadata] = info.split(/\s+/);
-  return { marker, length: match[1]?.length ?? 3, language, info: metadata.join(" ") };
+  const parts = /^(\S+)(?:\s+(.*))?$/.exec(info);
+  return { marker, length: match[1]?.length ?? 3, language: parts?.[1], info: parts?.[2] };
 }
 
 function isCodeFenceClose(line: string, fence: CodeFence): boolean {
@@ -78,63 +88,12 @@ function isCodeFenceClose(line: string, fence: CodeFence): boolean {
   return trimmed.length >= fence.length && [...trimmed].every((char) => char === fence.marker);
 }
 const headingPattern = /^(#{1,6})\s+(.+)$/;
-const unorderedListPattern = /^[-*+]\s+(.+)$/;
-const orderedListPattern = /^(\d+)[.)]\s+(.+)$/;
 const horizontalRulePattern = /^(?:[-*_]\s*){3,}$/;
 const standaloneMarkdownLinkPattern = /^\[([^\]]+)]\(([^)]+)\)$/;
 const linkBoxLabelPattern = /^(?:linkbox|link box|링크박스|link|링크)$/i;
-const customBlockStartPattern = /^:::\s*([a-zA-Z가-힣_-]+)(?:\s+(.+))?\s*$/;
-const customBlockEndPattern = /^:::\s*$/;
+const customBlockStartPattern = /^(:{3,})\s*([a-zA-Z가-힣_-]+)(?:\s+(.+))?\s*$/;
 
 export { parseMarkdownInline } from "#lib/editor/markdown-inline.ts";
-
-function resolveLanguage(value: string | undefined): DcLanguageId | undefined {
-  const normalized = value?.trim().toLowerCase();
-
-  if (!normalized) {
-    return undefined;
-  }
-
-  const aliases: Record<string, DcLanguageId> = {
-    "c++": "cpp",
-    cc: "cpp",
-    fy: "fairyc",
-    brc: "browniec",
-    "c#": "csharp",
-    cs: "csharp",
-    assembly: "asm",
-    nasm: "asm",
-    yasm: "asm",
-    js: "javascript",
-    mjs: "javascript",
-    ts: "typescript",
-    mts: "typescript",
-    md: "markdown",
-    markdown: "markdown",
-    mdx: "markdown",
-    mmd: "mermaid",
-    mermaid: "mermaid",
-    jsonc: "json",
-    yml: "yaml",
-    mysql: "sql",
-    postgres: "sql",
-    postgresql: "sql",
-    sqlite: "sql",
-    sqlite3: "sql",
-    mssql: "sql",
-    udiff: "diff",
-    patch: "patch",
-    shell: "bash",
-    sh: "bash",
-    zsh: "bash",
-    py: "python",
-    rs: "rust",
-    hs: "haskell",
-  };
-  const candidate = Object.hasOwn(aliases, normalized) ? aliases[normalized] : normalized;
-
-  return isSupportedLanguage(candidate) ? candidate : undefined;
-}
 
 function parseFenceHighlightLines(value: string | undefined): string {
   if (!value) {
@@ -200,24 +159,35 @@ export function sanitizeCodeHighlightLines(value: string, codeLines: readonly st
   return compactCodeLineNumbers(lineNumbers);
 }
 
-function parseFenceFilename(value: string | undefined): string {
-  if (!value) {
-    return "";
+function parseFenceMetadata(value = "") {
+  // The export form preserves intentional line selections and quoted filenames.
+  const exact = /(?:^|\s)highlight-exact=([0-9,-]+)(?=\s|$)/i;
+  const exported = /(?:^|\s)filename-json="((?:\\.|[^"\\])*)"(?=\s|$)/i.exec(value);
+  if (exported) {
+    const info = value.replace(exported[0], " ");
+    return {
+      filename: normalizeCodeFilename(exported[1].replace(/\\(["\\])/g, "$1")),
+      info,
+      exactHighlights: exact.exec(info)?.[1],
+    };
   }
 
   const quoted = /(?:^|\s)(?:filename|file|title)="([^"]+)"/i.exec(value);
-  if (quoted) {
-    return normalizeCodeFilename(quoted[1]);
-  }
-
   const assigned = /(?:^|\s)(?:filename|file|title)=([^\s{}]+)/i.exec(value);
-  if (assigned) {
-    return normalizeCodeFilename(assigned[1]);
+  const filename = quoted ?? assigned;
+  if (filename) {
+    const info = value.replace(filename[0], " ");
+    return {
+      filename: normalizeCodeFilename(filename[1]),
+      info,
+      exactHighlights: exact.exec(info)?.[1],
+    };
   }
 
   const bare = value
     .replace(/\{[^}]+}/g, "")
     .replace(/(?:^|\s)(?:highlight|highlights|hl|lines)=[0-9,\s-]+/gi, "")
+    .replace(exact, "")
     .replace(/(?:^|\s)(?:add|adds|added|addition|additionLines|plus)=[0-9,\s-]+/gi, "")
     .replace(
       /(?:^|\s)(?:delete|deletes|deleted|deletion|deletionLines|remove|removed|minus)=[0-9,\s-]+/gi,
@@ -225,7 +195,11 @@ function parseFenceFilename(value: string | undefined): string {
     )
     .trim();
 
-  return /^[\w@./\\ -]+\.[\w-]+$/.test(bare) ? normalizeCodeFilename(bare) : "";
+  return {
+    filename: /^[\w@./\\ -]+\.[\w-]+$/.test(bare) ? normalizeCodeFilename(bare) : "",
+    info: value,
+    exactHighlights: exact.exec(value)?.[1],
+  };
 }
 
 function paragraphNode(text: string): JSONContent {
@@ -237,14 +211,25 @@ function splitMarkdownTableCells(line: string): string[] {
   const source = trimmed.startsWith("|") ? trimmed.slice(1) : trimmed;
   const cells: string[] = [];
   let cell = "";
-  for (const char of source) {
+  let codeEnd = -1;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "`") {
+      const marker = /^`+/.exec(source.slice(index))?.[0] ?? "`";
+      const escaped = (/\\+$/.exec(cell)?.[0].length ?? 0) % 2 === 1;
+      if (index > codeEnd && !escaped) codeEnd = findInlineCodeEnd(source, index, marker.length);
+      cell += marker;
+      index += marker.length - 1;
+      continue;
+    }
     if (char === "|") {
       const backslashes = /\\+$/.exec(cell)?.[0].length ?? 0;
-      if (backslashes % 2 === 1) {
+      if (backslashes % 2 === 1 || (index < codeEnd && backslashes > 0)) {
         cell = `${cell.slice(0, -1)}|`;
       } else {
         cells.push(cell.trim());
         cell = "";
+        codeEnd = -1;
       }
     } else {
       cell += char;
@@ -256,8 +241,10 @@ function splitMarkdownTableCells(line: string): string[] {
 
 function isMarkdownTableLine(line: string): boolean {
   const trimmed = line.trim();
-
-  return trimmed.includes("|") && splitMarkdownTableCells(trimmed).length >= 2;
+  return (
+    trimmed.includes("|") &&
+    (splitMarkdownTableCells(trimmed).length >= 2 || /^\|.*[^\\]\|$/.test(trimmed))
+  );
 }
 
 function isMarkdownTableSeparatorLine(line: string): boolean {
@@ -383,19 +370,18 @@ function normalizeCustomBlockName(value: string): string {
   return aliases[normalized] ?? normalized;
 }
 
-function customBlockStart(line: string): { name: string; info: string } | undefined {
-  if (customBlockEndPattern.test(line.trim())) {
-    return undefined;
-  }
-
+function customBlockStart(
+  line: string,
+): { name: string; info: string; marker: string } | undefined {
   const match = customBlockStartPattern.exec(line.trim());
   if (!match) {
     return undefined;
   }
 
   return {
-    name: normalizeCustomBlockName(match[1] ?? ""),
-    info: match[2]?.trim() ?? "",
+    marker: match[1],
+    name: normalizeCustomBlockName(match[2] ?? ""),
+    info: match[3]?.trim() ?? "",
   };
 }
 
@@ -407,9 +393,8 @@ function collectCustomBlock(
   lines: string[],
   start: number,
 ): { body: string; nextIndex: number } | undefined {
-  if (!customBlockStart(lines[start] ?? "")) {
-    return undefined;
-  }
+  const block = customBlockStart(lines[start] ?? "");
+  if (!block) return undefined;
 
   const body: string[] = [];
   let fence: CodeFence | undefined;
@@ -423,7 +408,7 @@ function collectCustomBlock(
     } else if (!fence) {
       fence = codeFenceOpen(line);
     }
-    if (!fence && customBlockEndPattern.test(line.trim())) {
+    if (!fence && line.trim() === block.marker) {
       return { body: body.join("\n"), nextIndex: index + 1 };
     }
 
@@ -528,6 +513,15 @@ function ctaButtonFromLine(line: string): JSONContent | undefined {
     return undefined;
   }
 
+  const parsedLink = parseMarkdownLinkLine(trimmed);
+  if (parsedLink) {
+    return {
+      type: "ctaButton",
+      attrs: { href: parsedLink.href },
+      content: [{ type: "text", text: parsedLink.label }],
+    };
+  }
+
   const markdownLink = /^\[([^\]]+)]\(([^)]+)\)$/.exec(trimmed);
   if (markdownLink) {
     const href = normalizeEditableLinkHref(markdownLink[2] ?? "");
@@ -579,6 +573,47 @@ function createCtaGroupFromText(
     : undefined;
 }
 
+function parseTutorialBlocks(
+  body: string,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
+): JSONContent | undefined {
+  const depth = options.nestingDepth ?? 0;
+  if (depth >= 16) return undefined;
+  const lines = body.split("\n");
+  const steps: JSONContent[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    if (!lines[index]?.trim()) {
+      index += 1;
+      continue;
+    }
+    const start = customBlockStart(lines[index]);
+    const step = start?.name === "step" ? collectCustomBlock(lines, index) : undefined;
+    if (!step) return undefined;
+    const [metadata, ...content] = step.body.split("\n");
+    let attrs: { title: string; number: string };
+    try {
+      const parsed = JSON.parse(metadata);
+      if (typeof parsed?.title !== "string" || typeof parsed?.number !== "string") return undefined;
+      attrs = { title: parsed.title, number: normalizeTutorialStepNumber(parsed.number) };
+    } catch {
+      return undefined;
+    }
+    const origin = index + 2;
+    const document = content.some((line) => line.trim())
+      ? parseDocument(
+          content.join("\n"),
+          { ...options, nestingDepth: depth + 1 },
+          report && ((line, ...message) => report(origin + line, ...message)),
+        )
+      : undefined;
+    steps.push({ type: "tutorialStep", attrs, content: document?.content ?? [] });
+    index = step.nextIndex;
+  }
+  return steps.length ? { type: "tutorialBlock", content: steps } : undefined;
+}
+
 function customBlockNode(
   name: string,
   info: string,
@@ -595,6 +630,17 @@ function customBlockNode(
     return createHeroBlockFromText(body);
   }
 
+  if (name === "linkbox" || name === "link-box") {
+    const link = parseMarkdownLinkLine(body);
+    return link
+      ? {
+          type: "linkBox",
+          attrs: { href: link.href },
+          content: [{ type: "paragraph", content: [textNode(link.label)!] }],
+        }
+      : undefined;
+  }
+
   if (name === "summary") {
     const { metadata, body: contentBody } = extractCustomBlockParts(body, ["label"]);
     const summary = createSummaryBoxFromText(contentBody.trim() || body);
@@ -605,7 +651,9 @@ function customBlockNode(
   }
 
   if (name === "tutorial") {
-    return createTutorialBlockFromText(body);
+    return info === "blocks"
+      ? parseTutorialBlocks(body, options, report)
+      : createTutorialBlockFromText(body);
   }
 
   if (name === "comparison") {
@@ -631,7 +679,7 @@ function standaloneLinkBoxNode(line: string): JSONContent | undefined {
   const trimmed = line.trim();
   const markdownLink = standaloneMarkdownLinkPattern.exec(trimmed);
 
-  if (markdownLink) {
+  if (markdownLink && !markdownLink[2]?.startsWith("<")) {
     return linkBoxNode(markdownLink[1] ?? "", markdownLink[2] ?? "");
   }
 
@@ -645,16 +693,18 @@ function standaloneLinkBoxNode(line: string): JSONContent | undefined {
 }
 
 function listMarker(line: string): ListMarker | undefined {
-  const match = /^(\s*)([-*+]|\d+[.)])\s+(.+)$/.exec(line);
+  const match = /^([ \t]*)([-*+]|\d+[.)])(?:([ \t]+)(.*)|$)/.exec(line);
   if (!match) return undefined;
-  const ordered = /^\d/.test(match[2] ?? "");
-  const start = ordered ? Number.parseInt(match[2] ?? "1", 10) : 1;
-  if (!Number.isSafeInteger(start) || start < 0 || start > 1_000_000) return undefined;
+  const ordered = /^\d/.test(match[2]);
+  const start = ordered ? Number.parseInt(match[2], 10) : 1;
+  if (!Number.isSafeInteger(start) || start < 0 || start > 999_999_999) return undefined;
+  const indent = match[1].replace(/\t/g, "    ").length;
   return {
-    indent: (match[1] ?? "").replace(/\t/g, "    ").length,
+    indent,
+    contentIndent: indent + match[2].length + (match[3]?.replace(/\t/g, "    ").length || 1),
     type: ordered ? "orderedList" : "bulletList",
     start,
-    text: match[3] ?? "",
+    text: match[4] ?? "",
   };
 }
 
@@ -662,6 +712,8 @@ function collectList(
   lines: string[],
   startIndex: number,
   first: ListMarker,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
 ): { node: JSONContent; nextIndex: number } {
   const items: JSONContent[] = [];
   let index = startIndex;
@@ -669,28 +721,64 @@ function collectList(
   while (index < lines.length) {
     const marker = listMarker(lines[index] ?? "");
     if (!marker || marker.indent !== first.indent || marker.type !== first.type) break;
+    const origin = index;
+    const continuationIndent = " ".repeat(marker.contentIndent);
     index += 1;
-    let itemText = marker.text;
-    const nested: JSONContent[] = [];
+    const itemLines = [marker.text];
 
     while (index < lines.length) {
       const line = lines[index] ?? "";
-      const nextMarker = listMarker(line);
-      if (nextMarker) {
-        if (nextMarker.indent <= first.indent) break;
-        const child = collectList(lines, index, nextMarker);
-        nested.push(child.node);
-        index = child.nextIndex;
+      if (!line.trim()) {
+        if (line.startsWith(continuationIndent)) {
+          itemLines.push(line.slice(marker.contentIndent));
+          index += 1;
+          continue;
+        }
+        let next = index + 1;
+        while (next < lines.length && !lines[next]?.trim()) next += 1;
+        const indent = (lines[next] ?? "").match(/^[ \t]*/)?.[0].replace(/\t/g, "    ").length ?? 0;
+        if (indent <= first.indent) {
+          const nextMarker = listMarker(lines[next] ?? "");
+          if (nextMarker?.indent === first.indent && nextMarker.type === first.type) index = next;
+          break;
+        }
+        while (index < next) {
+          itemLines.push("");
+          index += 1;
+        }
         continue;
       }
-      if (!line.trim()) break;
-      const indent = /^(\s*)/.exec(line)?.[1]?.replace(/\t/g, "    ").length ?? 0;
-      if (indent <= first.indent || isBlockStarter(line)) break;
-      itemText += `\n${line.trimStart()}`;
+      const leading = line.match(/^[ \t]*/)?.[0] ?? "";
+      const indent = leading.replace(/\t/g, "    ").length;
+      if (indent <= first.indent) break;
+      itemLines.push(
+        line.startsWith(continuationIndent)
+          ? line.slice(marker.contentIndent)
+          : " ".repeat(Math.max(0, indent - marker.contentIndent)) + line.slice(leading.length),
+      );
       index += 1;
     }
 
-    items.push({ type: "listItem", content: [paragraphNode(itemText), ...nested] });
+    const depth = options.nestingDepth ?? 0;
+    let bodyStart = 1;
+    while (bodyStart < itemLines.length && !isBlockStarter(itemLines[bodyStart])) bodyStart += 1;
+    const firstParagraph = paragraphNode(itemLines.slice(0, bodyStart).join("\n"));
+    const tail = itemLines.slice(bodyStart);
+    let body: JSONContent[] = [];
+    if (tail.some((line) => line.trim())) {
+      body =
+        depth < 16
+          ? (parseDocument(
+              tail.join("\n"),
+              { ...options, nestingDepth: depth + 1 },
+              report && ((line, ...message) => report(origin + bodyStart + line, ...message)),
+            ).content ?? [])
+          : [paragraphNode(tail.join("\n"))];
+    }
+    if (/^\[[ xX]\](?:\s|$)/.test(marker.text)) {
+      report?.(origin, "할 일 체크박스를 일반 목록의 텍스트로 가져옵니다.");
+    }
+    items.push({ type: "listItem", content: [firstParagraph, ...body] });
   }
 
   return {
@@ -715,8 +803,7 @@ function isBlockStarter(line: string): boolean {
     horizontalRulePattern.test(trimmed) ||
     Boolean(customBlockStart(trimmed)) ||
     isMarkdownTableLine(trimmed) ||
-    unorderedListPattern.test(trimmed) ||
-    orderedListPattern.test(trimmed) ||
+    Boolean(listMarker(trimmed)) ||
     Boolean(standaloneLinkBoxNode(trimmed)) ||
     trimmed.startsWith(">")
   );
@@ -783,15 +870,19 @@ function parseDocument(
     if (fence) {
       const opening = index;
       const codeLines: string[] = [];
-      const knownLanguage = resolveLanguage(fence.language);
+      const knownLanguage = resolveMarkdownLanguage(fence.language);
       const language = knownLanguage ?? fallbackLanguage;
       if (fence.language && !knownLanguage)
         report?.(
           opening,
           `알 수 없는 코드 언어 ‘${fence.language}’. 기본 언어 ${language}로 가져옵니다.`,
         );
-      const parsedHighlightLines = parseFenceHighlightLines(fence.info);
-      const additionLines = parseFenceLineRange(fence.info, [
+      const { filename, info, exactHighlights } = parseFenceMetadata(fence.info);
+      const parsedHighlightLines =
+        exactHighlights === undefined
+          ? parseFenceHighlightLines(info)
+          : normalizeHighlightLines(exactHighlights);
+      const additionLines = parseFenceLineRange(info, [
         "add",
         "adds",
         "added",
@@ -799,7 +890,7 @@ function parseDocument(
         "additionLines",
         "plus",
       ]);
-      const deletionLines = parseFenceLineRange(fence.info, [
+      const deletionLines = parseFenceLineRange(info, [
         "delete",
         "deletes",
         "deleted",
@@ -809,7 +900,6 @@ function parseDocument(
         "removed",
         "minus",
       ]);
-      const filename = parseFenceFilename(fence.info);
       index += 1;
 
       while (index < lines.length && !isCodeFenceClose(lines[index] ?? "", fence)) {
@@ -823,9 +913,10 @@ function parseDocument(
         report?.(opening, "코드 펜스가 닫히지 않아 원문의 끝까지 코드로 가져옵니다.");
       }
 
-      const highlightLines = options.sanitizeCodeHighlightLines
-        ? sanitizeCodeHighlightLines(parsedHighlightLines, codeLines)
-        : parsedHighlightLines;
+      const highlightLines =
+        options.sanitizeCodeHighlightLines && exactHighlights === undefined
+          ? sanitizeCodeHighlightLines(parsedHighlightLines, codeLines)
+          : parsedHighlightLines;
       const attrs: Record<string, string> = { language };
       if (highlightLines) {
         attrs.highlightLines = highlightLines;
@@ -914,13 +1005,7 @@ function parseDocument(
 
     const marker = listMarker(line);
     if (marker) {
-      const list = collectList(lines, index, marker);
-      if (report) {
-        for (let row = index; row < list.nextIndex; row += 1) {
-          if (/^\[[ xX]\](?:\s|$)/.test(listMarker(lines[row] ?? "")?.text ?? ""))
-            report(row, "할 일 체크박스를 일반 목록의 텍스트로 가져옵니다.");
-        }
-      }
+      const list = collectList(lines, index, marker, options, report);
       content.push(list.node);
       index = list.nextIndex;
       continue;

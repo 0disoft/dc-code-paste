@@ -1,3 +1,5 @@
+import { downloadTextFile } from "#lib/dc/download-text-file.ts";
+
 export function createReadableHtmlFile(html: string) {
   return {
     filename: `dc-code-paste-${new Date().toISOString().replaceAll(":", "-")}.html`,
@@ -7,15 +9,5 @@ export function createReadableHtmlFile(html: string) {
 
 export function downloadReadableHtml(html: string) {
   const file = createReadableHtmlFile(html);
-  const url = URL.createObjectURL(new Blob([file.content], { type: "text/html;charset=utf-8" }));
-  const link = document.createElement("a");
-  try {
-    link.href = url;
-    link.download = file.filename;
-    document.body.append(link);
-    link.click();
-  } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
+  downloadTextFile(file.filename, file.content, "text/html;charset=utf-8");
 }

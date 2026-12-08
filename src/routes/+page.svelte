@@ -16,6 +16,7 @@
     import PreviewCanvas from "#lib/components/PreviewCanvas.svelte";
     import CopyRecovery from "#lib/components/CopyRecovery.svelte";
     import CopiedOutputDialog from "#lib/components/CopiedOutputDialog.svelte";
+    import MarkdownExportDialog from "#lib/components/MarkdownExportDialog.svelte";
     import WritingPurposeDialog from "#lib/components/WritingPurposeDialog.svelte";
     import ThoughtFragmentsDialog from "#lib/components/ThoughtFragmentsDialog.svelte";
     import ReadingExperiment from "#lib/components/ReadingExperiment.svelte";
@@ -354,6 +355,8 @@
         workspace.editor?.commands.focus();
     }
 
+    let markdownExportOpen = $state(false);
+
     function showHtmlSource() {
         workspace.previewMode = "source";
         selectWorkspaceView("preview");
@@ -493,6 +496,7 @@
         view={activeWorkspaceView}
         onSelectView={selectWorkspaceView}
         onShowHtmlSource={showHtmlSource}
+        onExportMarkdown={() => { markdownExportOpen = true; }}
         leftRailOpen={leftRailOpen}
         rightRailOpen={rightRailOpen}
         onToggleLeftRail={() => toggleRail("left")}
@@ -656,6 +660,7 @@
 
     <CopyRecovery />
     <CopiedOutputDialog />
+    <MarkdownExportDialog bind:open={markdownExportOpen} />
     <WritingPurposeDialog open={writingPurposeOpen} onClose={closeWritingPurpose} />
 </div>
 
