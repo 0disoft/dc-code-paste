@@ -30,6 +30,10 @@ for (const change of changes) {
       change.attribute,
       change.select ? "language-python" : change.value,
     );
+    if (!change.select) {
+      await expect(editor).toBeFocused();
+      await expect(pre).toHaveClass(/\bdc-selected-block\b/);
+    }
     await editor.press("Control+z");
     await expect(node).toHaveAttribute(change.attribute, originalAttribute!);
     await expect(input).toHaveValue(original);
@@ -38,6 +42,7 @@ for (const change of changes) {
       change.attribute,
       change.select ? "language-python" : change.value,
     );
+    await expect(input).toBeVisible();
     await expect(input).toHaveValue(change.value);
   });
 }

@@ -409,17 +409,22 @@ export function createEditorCommandAdapter(options: {
   function updateCodeBlockAttributes(attrs: Record<string, unknown>, focusEditor = true) {
     run((current) => {
       const previous = current.getAttributes("codeBlock");
-      if (Object.entries(attrs).every(([key, value]) => previous[key] === value)) {
-        return focusEditor ? current.commands.focus() : true;
+      if (Object.entries(attrs).some(([key, value]) => previous[key] !== value)) {
+        const selection = current.state.selection;
+        const chain = current.chain().updateAttributes("codeBlock", attrs);
+        // Replacing node markup maps a node selection to a text selection.
+        // Keep the inspector stable while a pointer click is still in progress.
+        if (selection instanceof NodeSelection) chain.setNodeSelection(selection.from);
+        if (!chain.run()) return false;
       }
-      const selection = current.state.selection;
-      const chain = current.chain();
-      if (focusEditor) chain.focus();
-      chain.updateAttributes("codeBlock", attrs);
-      // Replacing node markup maps a node selection to a text selection.
-      // Keep the inspector stable while a pointer click is still in progress.
-      if (selection instanceof NodeSelection) chain.setNodeSelection(selection.from);
-      return chain.run();
+
+      if (focusEditor) {
+        // Commit before blurring the input, then focus and sync the DOM selection
+        // together so WebKit cannot report a different caret in between.
+        current.view.focus();
+        current.commands.scrollIntoView();
+      }
+      return true;
     });
   }
 
