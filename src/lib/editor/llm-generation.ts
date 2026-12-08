@@ -48,6 +48,7 @@ export type LlmMarkdownResult = {
 export const openRouterMaxCompletionTokens = 4500;
 const maxLlmPromptChars = 20_000;
 const maxLlmResponseChars = 1_000_000;
+const maxOpenRouterCatalogChars = 8_000_000;
 
 export type OpenRouterModelOption = {
   id: string;
@@ -358,7 +359,7 @@ export async function requestOpenRouterModels(
     signal: options.signal,
   });
 
-  const payload = await readJsonResponse(response);
+  const payload = await readJsonResponse(response, maxOpenRouterCatalogChars);
   return extractOpenRouterModels(payload, options);
 }
 
@@ -657,14 +658,29 @@ async function requestGemini(
   return extractGeminiText(payload);
 }
 
-async function readJsonResponse(response: Response, maxChars?: number) {
+async function readJsonResponse(response: Response, maxChars = maxLlmResponseChars) {
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
     throw new Error(`LLM 요청 실패 (${response.status}): ${httpFailureGuidance(response.status)}`);
   }
-  const text = await response.text();
-  if (maxChars && text.length > maxChars) {
-    throw new Error("LLM 응답이 허용 크기를 초과했습니다.");
+  if (!response.body) return {};
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      const chunk = decoder.decode(value, { stream: !done });
+      if (chunk.length > maxChars - text.length) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("LLM 응답이 허용 크기를 초과했습니다.");
+      }
+      text += chunk;
+      if (done) break;
+    }
+  } finally {
+    reader.releaseLock();
   }
   let payload: unknown = {};
 

@@ -73,6 +73,69 @@ describe("llm-generation", () => {
     ]);
   });
 
+  it.each([
+    {
+      name: "generation",
+      maxChars: 1_000_000,
+      request: (fetcher: MockFetch) =>
+        requestLlmMarkdown(
+          {
+            provider: "openrouter",
+            apiKey: "mock",
+            model: "mock",
+            userPrompt: "글 작성",
+            authoringPrompt: "가이드",
+          },
+          fetcher,
+        ),
+    },
+    {
+      name: "catalog",
+      maxChars: 8_000_000,
+      request: (fetcher: MockFetch) => requestOpenRouterModels("", {}, fetcher),
+    },
+  ])(
+    "cancels the $name stream as soon as its response exceeds the limit",
+    async ({ maxChars, request }) => {
+      const chunk = new Uint8Array(maxChars / 2 + 1).fill(32);
+      const cancel = vi.fn<() => void>();
+      let reads = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            reads += 1;
+            if (reads <= 2) controller.enqueue(chunk);
+            else controller.close();
+          },
+          cancel,
+        },
+        { highWaterMark: 0 },
+      );
+      await expect(request(async () => new Response(body))).rejects.toThrow(
+        "LLM 응답이 허용 크기를 초과했습니다.",
+      );
+      expect(reads).toBe(2);
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("decodes catalog text when a multibyte character spans stream chunks", async () => {
+    const prefix = '{"data":[{"id":"test/model","name":"';
+    const encoder = new TextEncoder();
+    const payload = encoder.encode(prefix + '한글"}]}');
+    const split = encoder.encode(prefix).length + 1;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(payload.subarray(0, split));
+        controller.enqueue(payload.subarray(split));
+        controller.close();
+      },
+    });
+    await expect(requestOpenRouterModels("", {}, async () => new Response(body))).resolves.toEqual([
+      { id: "test/model", name: "한글" },
+    ]);
+  });
+
   it("keeps built-in provider model suggestions current", () => {
     expect(openCodeGoModelIds).toContain("qwen4-max");
     expect(openCodeGoModelIds).not.toContain("minimax-m2.5");
