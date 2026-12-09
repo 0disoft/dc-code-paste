@@ -3,7 +3,12 @@ import type {
   OpenRouterModelOption,
   OpenRouterModelRequestOptions,
 } from "#lib/editor/llm-generation.ts";
-import { createLlmModelController, type OpenRouterModelState } from "#lib/state/llm-models.ts";
+import {
+  autocompleteOpenRouterModels,
+  createLlmModelController,
+  listOpenRouterModelAuthors,
+  type OpenRouterModelState,
+} from "#lib/state/llm-models.ts";
 
 type RequestModels = (
   apiKey: string,
@@ -25,7 +30,6 @@ function harness(request: RequestModels) {
   const setAutocompleteOpen = vi.fn<(open: boolean) => void>();
   let apiKey = "";
   const controller = createLlmModelController({
-    getProvider: () => "openrouter",
     getApiKey: () => apiKey,
     getTopWeeklyOnly: () => true,
     setModels,
@@ -45,6 +49,44 @@ function harness(request: RequestModels) {
     },
   };
 }
+
+describe("OpenRouter model author filters", () => {
+  const catalog = [
+    { id: "openai/gpt", name: "GPT" },
+    { id: "anthropic/claude", name: "Claude" },
+    { id: "google/gemini", name: "Google: Gemini" },
+    { id: "new-maker/first", name: "First" },
+    { id: "new-maker/second", name: "New Maker: Second" },
+    { id: "router-alias", name: "Router Alias" },
+    { id: "unbranded/model", name: "Model" },
+  ];
+
+  it("lists only catalog authors with named aliases and labels for new or unbranded authors", () => {
+    expect(listOpenRouterModelAuthors(catalog)).toEqual([
+      { id: "anthropic", label: "Anthropic (Claude)" },
+      { id: "google", label: "Google (Gemini)" },
+      { id: "new-maker", label: "New Maker" },
+      { id: "openai", label: "OpenAI" },
+      { id: "unbranded", label: "unbranded" },
+    ]);
+  });
+
+  it("filters by model ID author before applying the search result limit", () => {
+    const models = [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `new-maker/first-${index}`,
+        name: "OpenAI: GPT",
+      })),
+      ...catalog,
+    ];
+    expect(autocompleteOpenRouterModels(models, "gpt", "openai", false)).toEqual([catalog[0]]);
+    expect(autocompleteOpenRouterModels(models, "gpt", "anthropic", false)).toEqual([]);
+    expect(autocompleteOpenRouterModels(models, "", "new-maker", false)).toEqual(
+      models.filter(({ id }) => id.startsWith("new-maker/")),
+    );
+    expect(autocompleteOpenRouterModels(models, "", "", false)).toEqual([]);
+  });
+});
 
 describe("LLM model lookup lifecycle", () => {
   beforeEach(() => vi.useFakeTimers());

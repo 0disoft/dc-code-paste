@@ -579,22 +579,21 @@
 
                     {#if workspace.isLlmPanelOpen}
                         <LLMPanel
-                            llmProvider={workspace.llmProvider}
-                            llmProviders={workspace.llmProviders}
                             bind:llmModel={workspace.llmModel}
+                            llmModelAuthor={workspace.llmModelAuthor}
+                            llmModelAuthors={workspace.llmModelAuthors}
                             bind:llmApiKey={workspace.llmApiKey}
                             bind:llmUserPrompt={workspace.llmUserPrompt}
-                            shouldShowLlmModelAutocomplete={workspace.shouldShowLlmModelAutocomplete}
+                            isLlmModelAutocompleteOpen={workspace.isLlmModelAutocompleteOpen}
                             activeLlmModelAutocompleteOptions={workspace.activeLlmModelAutocompleteOptions}
                             isOpenRouterTopWeeklyOnly={workspace.isOpenRouterTopWeeklyOnly}
                             openRouterModelState={workspace.openRouterModelState}
                             openRouterModelStateLabel={workspace.openRouterModelStateLabel}
-                            openCodeGoModelStateLabel={workspace.openCodeGoModelStateLabel}
-                            activeLlmProvider={workspace.activeLlmProvider}
+                            llmApiKeyPlaceholder={workspace.llmApiKeyPlaceholder}
                             llmGenerationState={workspace.llmGenerationState}
                             llmGenerationStateLabel={workspace.llmGenerationStateLabel}
                             isLlmGenerateDisabled={workspace.isLlmGenerateDisabled}
-                            onSelectProvider={workspace.selectLlmProvider}
+                            onSelectModelAuthor={workspace.setLlmModelAuthor}
                             onInputModel={workspace.updateLlmModel}
                             onSelectModel={workspace.selectLlmModel}
                             onFocusModelInput={workspace.openLlmModelAutocomplete}
@@ -603,11 +602,7 @@
                             onSetOpenRouterTopWeeklyOnly={workspace.setOpenRouterTopWeeklyOnly}
                             onRefreshModels={workspace.refreshOpenRouterModels}
                             onInputApiKey={workspace.markLlmInputChanged}
-                            onChangeApiKey={() => {
-                                if (workspace.llmProvider === "openrouter") {
-                                    void workspace.refreshOpenRouterModels();
-                                }
-                            }}
+                            onChangeApiKey={workspace.refreshOpenRouterModels}
                             onInputPrompt={workspace.markLlmInputChanged}
                             onGenerate={workspace.generateMarkdownWithLlm}
                             onClose={workspace.closeLlmPanel}

@@ -196,10 +196,8 @@ import { llmAuthoringPrompt } from "#lib/editor/llm-authoring-prompt.ts";
 
 import {
   defaultLlmProviderId,
-  llmProviders,
   providerDefinition,
   type OpenRouterModelOption,
-  type LlmProviderId,
 } from "#lib/editor/llm-generation.ts";
 
 import { reviewMarkdownImport, type MarkdownDiagnostic } from "#lib/editor/markdown-import.ts";
@@ -249,7 +247,12 @@ import {
   createWorkspacePreviewRenderer,
 } from "#lib/state/workspace-export.ts";
 import { createLlmRequestController, type LlmGenerationState } from "#lib/state/llm-request.ts";
-import { createLlmModelController, type OpenRouterModelState } from "#lib/state/llm-models.ts";
+import {
+  autocompleteOpenRouterModels,
+  createLlmModelController,
+  listOpenRouterModelAuthors,
+  type OpenRouterModelState,
+} from "#lib/state/llm-models.ts";
 import {
   createDraftPersistenceController,
   draftFingerprint,
@@ -450,11 +453,14 @@ export function createWorkspaceState() {
 
   let isLlmPanelOpen = $state(false);
 
-  let llmProvider = $state<LlmProviderId>(defaultLlmProviderId);
+  const openRouterProvider = providerDefinition(defaultLlmProviderId);
+  const fallbackLlmModels = openRouterProvider.models.map((id) => ({ id, name: id }));
 
   let llmApiKey = $state("");
 
   let llmModel = $state("");
+
+  let llmModelAuthor = $state("");
 
   let llmUserPrompt = $state("");
 
@@ -583,11 +589,13 @@ export function createWorkspaceState() {
     },
   });
   const llmModels = createLlmModelController({
-    getProvider: () => llmProvider,
     getApiKey: () => llmApiKey,
     getTopWeeklyOnly: () => isOpenRouterTopWeeklyOnly,
     setModels(value) {
       openRouterModels = value;
+      if (llmModelAuthor && !llmModelAuthors.some((author) => author.id === llmModelAuthor)) {
+        llmModelAuthor = "";
+      }
     },
     setState(value) {
       openRouterModelState = value;
@@ -737,26 +745,19 @@ export function createWorkspaceState() {
         : "가이드",
   );
 
-  const activeLlmProvider = $derived(providerDefinition(llmProvider));
-
-  const isActiveLlmApiKeyRequired = $derived(activeLlmProvider.requiresApiKey !== false);
-
-  const isActiveLlmBrowserGenerationSupported = $derived(
-    activeLlmProvider.supportsBrowserGeneration !== false,
+  const llmModelCatalog = $derived(
+    openRouterModels.length > 0 ? openRouterModels : fallbackLlmModels,
   );
+
+  const llmModelAuthors = $derived(listOpenRouterModelAuthors(llmModelCatalog));
 
   const activeLlmModelAutocompleteOptions = $derived(
-    llmModels.autocompleteOptions(
-      llmProvider,
-      activeLlmProvider.models,
-      openRouterModels,
+    autocompleteOpenRouterModels(
+      llmModelCatalog,
       llmModel,
-      isOpenRouterTopWeeklyOnly,
+      llmModelAuthor,
+      openRouterModels.length === 0 || isOpenRouterTopWeeklyOnly,
     ),
-  );
-
-  const shouldShowLlmModelAutocomplete = $derived(
-    isLlmModelAutocompleteOpen && activeLlmModelAutocompleteOptions.length > 0,
   );
 
   const llmGenerationStateLabel = $derived(
@@ -774,35 +775,23 @@ export function createWorkspaceState() {
   );
 
   const isLlmGenerateDisabled = $derived(
-    llmGenerationInFlight ||
-      !isActiveLlmBrowserGenerationSupported ||
-      (isActiveLlmApiKeyRequired && !llmApiKey.trim()) ||
-      !llmModel.trim() ||
-      !llmUserPrompt.trim(),
+    llmGenerationInFlight || !llmApiKey.trim() || !llmModel.trim() || !llmUserPrompt.trim(),
   );
 
   const openRouterModelStateLabel = $derived(
-    llmProvider !== "openrouter"
-      ? ""
-      : openRouterModelState === "loading"
-        ? "모델 불러오는 중"
-        : openRouterModelState === "loaded"
-          ? isOpenRouterTopWeeklyOnly
-            ? `주간 인기 ${openRouterModels.length.toLocaleString()}개`
-            : `${openRouterModels.length.toLocaleString()}개 불러옴`
-          : openRouterModelState === "fallback"
-            ? `공개 목록 ${openRouterModels.length.toLocaleString()}개`
-            : openRouterModelState === "error"
-              ? openRouterModelError || "모델 불러오기 실패"
-              : isOpenRouterTopWeeklyOnly
-                ? "주간 인기 대기"
-                : "모델 목록 대기",
-  );
-
-  const openCodeGoModelStateLabel = $derived(
-    llmProvider === "opencode-go"
-      ? (activeLlmProvider.browserGenerationBlockedReason ?? "브라우저 직접 실행 불가")
-      : "",
+    openRouterModelState === "loading"
+      ? "모델 불러오는 중"
+      : openRouterModelState === "loaded"
+        ? isOpenRouterTopWeeklyOnly
+          ? `주간 인기 ${openRouterModels.length.toLocaleString()}개`
+          : `${openRouterModels.length.toLocaleString()}개 불러옴`
+        : openRouterModelState === "fallback"
+          ? `공개 목록 ${openRouterModels.length.toLocaleString()}개`
+          : openRouterModelState === "error"
+            ? openRouterModelError || "모델 불러오기 실패"
+            : isOpenRouterTopWeeklyOnly
+              ? "주간 인기 대기"
+              : "모델 목록 대기",
   );
 
   $effect(() => {
@@ -1438,7 +1427,7 @@ export function createWorkspaceState() {
       isMarkdownPanelOpen = false;
       isStoragePanelOpen = false;
       resetMarkdownImportState();
-      if (llmProvider === "openrouter" && openRouterModelState === "idle") {
+      if (openRouterModelState === "idle") {
         void refreshOpenRouterModels();
       }
     } else {
@@ -1461,21 +1450,9 @@ export function createWorkspaceState() {
     llmRequest.markInputChanged();
   }
 
-  function selectLlmProvider(value: string) {
-    markLlmInputChanged();
-    const nextProviderDefinition = llmProviders.find(
-      (provider) => provider.id === value && provider.supportsBrowserGeneration !== false,
-    );
-    const nextProvider = nextProviderDefinition?.id ?? defaultLlmProviderId;
-
-    llmProvider = nextProvider;
-    llmModel = "";
-    llmModels.cancel();
+  function setLlmModelAuthor(value: string) {
+    llmModelAuthor = value;
     llmModels.openAutocomplete();
-
-    if (nextProvider === "openrouter") {
-      void refreshOpenRouterModels();
-    }
   }
 
   function updateLlmModel(value: string) {
@@ -1508,11 +1485,7 @@ export function createWorkspaceState() {
 
   function setOpenRouterTopWeeklyOnly(value: boolean) {
     isOpenRouterTopWeeklyOnly = value;
-    llmModels.clearError();
-
-    if (llmProvider === "openrouter") {
-      void refreshOpenRouterModels();
-    }
+    void refreshOpenRouterModels();
   }
 
   function beginPresetRename(preset: PresetSnapshot, event: MouseEvent) {
@@ -3335,7 +3308,7 @@ export function createWorkspaceState() {
   async function generateMarkdownWithLlm() {
     if (isLlmGenerateDisabled) return;
     await llmRequest.generate({
-      provider: llmProvider,
+      provider: defaultLlmProviderId,
       apiKey: llmApiKey,
       model: llmModel,
       openRouterMaxTokenField: openRouterModels.find((model) => model.id === llmModel.trim())
@@ -4275,11 +4248,11 @@ export function createWorkspaceState() {
     set isLlmPanelOpen(value) {
       isLlmPanelOpen = value;
     },
-    get llmProvider() {
-      return llmProvider;
+    get llmModelAuthor() {
+      return llmModelAuthor;
     },
-    set llmProvider(value) {
-      llmProvider = value;
+    get llmModelAuthors() {
+      return llmModelAuthors;
     },
     get llmApiKey() {
       return llmApiKey;
@@ -4444,14 +4417,11 @@ export function createWorkspaceState() {
     get llmPromptCopyLabel() {
       return llmPromptCopyLabel;
     },
-    get activeLlmProvider() {
-      return activeLlmProvider;
+    get llmApiKeyPlaceholder() {
+      return openRouterProvider.apiKeyPlaceholder;
     },
     get activeLlmModelAutocompleteOptions() {
       return activeLlmModelAutocompleteOptions;
-    },
-    get shouldShowLlmModelAutocomplete() {
-      return shouldShowLlmModelAutocomplete;
     },
     get llmGenerationStateLabel() {
       return llmGenerationStateLabel;
@@ -4461,9 +4431,6 @@ export function createWorkspaceState() {
     },
     get openRouterModelStateLabel() {
       return openRouterModelStateLabel;
-    },
-    get openCodeGoModelStateLabel() {
-      return openCodeGoModelStateLabel;
     },
     draftStorage,
     defaultDraftPreferences,
@@ -4494,7 +4461,7 @@ export function createWorkspaceState() {
     toggleLlmPanel,
     closeLlmPanel,
     markLlmInputChanged,
-    selectLlmProvider,
+    setLlmModelAuthor,
     updateLlmModel,
     selectLlmModel,
     openLlmModelAutocomplete,
@@ -4695,9 +4662,6 @@ export function createWorkspaceState() {
     normalizeCtaGroupLayout,
     normalizeEditableLinkHref,
     llmAuthoringPrompt,
-    defaultLlmProviderId,
-    llmProviders,
-    providerDefinition,
     codeLineRangeContains,
     codeLineRangeLabel,
     selectedCodeLineRangeFromOffsets,

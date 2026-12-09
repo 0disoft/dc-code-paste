@@ -209,7 +209,7 @@ test("ignores a late LLM response after the user edits Markdown", async ({ page 
   await waitForEditor(page);
   await openTool(page, "AI 작성");
   await page.getByLabel("API 키").fill("sk-or-v1-test");
-  await page.getByRole("combobox", { name: "모델" }).fill("test/model");
+  await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/model");
   await page.getByRole("textbox", { name: "요청" }).fill("테스트 글 작성");
   await page.getByRole("button", { name: "AI 글 생성하기" }).click();
 
@@ -238,7 +238,7 @@ test("selects model suggestions with the keyboard without losing focus", async (
   await page.goto("./");
   await waitForEditor(page);
   await openTool(page, "AI 작성");
-  const modelInput = page.getByRole("combobox", { name: "모델" });
+  const modelInput = page.getByRole("combobox", { name: "모델", exact: true });
   await modelInput.fill("test/");
   const options = page.getByRole("listbox", { name: "모델 추천" }).getByRole("option");
   await expect(options).toHaveCount(2);
@@ -287,14 +287,14 @@ test("keeps one LLM request in flight when its inputs change", async ({ page }) 
   await waitForEditor(page);
   await openTool(page, "AI 작성");
   await page.getByLabel("API 키").fill("sk-or-v1-test");
-  await page.getByRole("combobox", { name: "모델" }).fill("test/old-model");
+  await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/old-model");
   await page.getByRole("textbox", { name: "요청" }).fill("첫 요청");
   const generate = page.getByRole("button", { name: "AI 글 생성하기" });
   await generate.click();
   await expect.poll(() => requestCount).toBe(1);
 
   await page.getByLabel("API 키").fill("sk-or-v1-next");
-  await page.getByRole("combobox", { name: "모델" }).fill("test/new-model");
+  await page.getByRole("combobox", { name: "모델", exact: true }).fill("test/new-model");
   await page.getByRole("textbox", { name: "요청" }).fill("새 요청");
   await expect(generate).toBeDisabled();
   await expect(page.getByText("이전 요청 응답 대기")).toBeVisible();

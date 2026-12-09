@@ -3,12 +3,55 @@ import {
   llmModelAutocompleteLimit,
   openRouterTopWeeklyModelLimit,
   requestOpenRouterModels,
-  type LlmProviderId,
   type OpenRouterModelOption,
   type OpenRouterModelRequestOptions,
 } from "#lib/editor/llm-generation.ts";
 
 export type OpenRouterModelState = "idle" | "loading" | "loaded" | "fallback" | "error";
+
+const modelAuthorLabels = new Map([
+  ["anthropic", "Anthropic (Claude)"],
+  ["google", "Google (Gemini)"],
+  ["openai", "OpenAI"],
+]);
+
+function modelAuthor(id: string) {
+  const separator = id.indexOf("/");
+  return separator > 0 && separator < id.length - 1 ? id.slice(0, separator) : "";
+}
+
+export function listOpenRouterModelAuthors(models: OpenRouterModelOption[]) {
+  const labels = new Map<string, string>();
+  for (const model of models) {
+    const author = modelAuthor(model.id);
+    if (!author) continue;
+
+    const displayName = model.name.includes(": ") ? model.name.split(": ", 1)[0].trim() : "";
+    const knownLabel = modelAuthorLabels.get(author);
+    if (!labels.has(author) || (labels.get(author) === author && displayName)) {
+      labels.set(author, knownLabel ?? (displayName || author));
+    }
+  }
+  return Array.from(labels, ([id, label]) => ({ id, label })).sort((a, b) =>
+    a.label.localeCompare(b.label),
+  );
+}
+
+export function autocompleteOpenRouterModels(
+  models: OpenRouterModelOption[],
+  query: string,
+  author: string,
+  showInitialOptions: boolean,
+) {
+  const matches = author ? models.filter((model) => modelAuthor(model.id) === author) : models;
+  return autocompleteLlmModelOptions(matches, query, {
+    limit:
+      !query.trim() && (showInitialOptions || author)
+        ? openRouterTopWeeklyModelLimit
+        : llmModelAutocompleteLimit,
+    showInitialOptions: showInitialOptions || Boolean(author),
+  });
+}
 
 type RequestModels = (
   apiKey: string,
@@ -16,7 +59,6 @@ type RequestModels = (
 ) => Promise<OpenRouterModelOption[]>;
 
 type LlmModelOptions = {
-  getProvider: () => LlmProviderId;
   getApiKey: () => string;
   getTopWeeklyOnly: () => boolean;
   setModels: (models: OpenRouterModelOption[]) => void;
@@ -27,7 +69,6 @@ type LlmModelOptions = {
 };
 
 export function createLlmModelController({
-  getProvider,
   getApiKey,
   getTopWeeklyOnly,
   setModels,
@@ -87,13 +128,9 @@ export function createLlmModelController({
     if (wasLoading && !disposed) setState("idle");
   }
 
-  function clearError() {
-    if (!disposed) setError("");
-  }
-
   async function refresh() {
     cancel();
-    if (disposed || getProvider() !== "openrouter") return;
+    if (disposed) return;
 
     const currentTurn = turn;
     const controller = new AbortController();
@@ -155,26 +192,6 @@ export function createLlmModelController({
     }
   }
 
-  function autocompleteOptions(
-    provider: LlmProviderId,
-    providerModels: string[],
-    remoteModels: OpenRouterModelOption[],
-    query: string,
-    topWeeklyOnly: boolean,
-  ) {
-    const hasRemoteModels = provider === "openrouter" && remoteModels.length > 0;
-    const models = hasRemoteModels ? remoteModels : providerModels.map((id) => ({ id, name: id }));
-    const showInitialOptions =
-      query.trim().length === 0 && models.length > 0 && (!hasRemoteModels || topWeeklyOnly);
-    return autocompleteLlmModelOptions(models, query, {
-      limit:
-        provider === "openrouter" && showInitialOptions
-          ? openRouterTopWeeklyModelLimit
-          : llmModelAutocompleteLimit,
-      showInitialOptions,
-    });
-  }
-
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -185,11 +202,9 @@ export function createLlmModelController({
   return {
     refresh,
     cancel,
-    clearError,
     openAutocomplete,
     closeAutocomplete,
     closeAutocompleteSoon,
-    autocompleteOptions,
     dispose,
   };
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
     import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
+    import { llmModelAutocompleteMinQueryLength } from "#lib/editor/llm-generation.ts";
     import Loader2 from "@lucide/svelte/icons/loader-circle";
     import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
     import Sparkles from "@lucide/svelte/icons/sparkles";
@@ -8,27 +9,21 @@
     type LlmModelOption = { id: string; name: string };
 
     type Props = {
-        llmProvider: string;
-        llmProviders: {
-            id: string;
-            label: string;
-            supportsBrowserGeneration?: boolean;
-            browserGenerationBlockedReason?: string;
-        }[];
         llmModel: string;
+        llmModelAuthor: string;
+        llmModelAuthors: { id: string; label: string }[];
         llmApiKey: string;
         llmUserPrompt: string;
-        shouldShowLlmModelAutocomplete: boolean;
+        isLlmModelAutocompleteOpen: boolean;
         activeLlmModelAutocompleteOptions: LlmModelOption[];
         isOpenRouterTopWeeklyOnly: boolean;
         openRouterModelState: "idle" | "loading" | "loaded" | "fallback" | "error";
         openRouterModelStateLabel: string;
-        openCodeGoModelStateLabel: string;
-        activeLlmProvider: { apiKeyPlaceholder: string };
+        llmApiKeyPlaceholder: string;
         llmGenerationState: "idle" | "loading" | "stale" | "ready" | "incomplete" | "error";
         llmGenerationStateLabel: string;
         isLlmGenerateDisabled: boolean;
-        onSelectProvider: (value: string) => void;
+        onSelectModelAuthor: (value: string) => void;
         onInputModel: (value: string) => void;
         onSelectModel: (modelId: string) => void;
         onFocusModelInput: () => void;
@@ -44,22 +39,21 @@
     };
 
     let {
-        llmProvider,
-        llmProviders,
         llmModel = $bindable(""),
+        llmModelAuthor,
+        llmModelAuthors,
         llmApiKey = $bindable(""),
         llmUserPrompt = $bindable(""),
-        shouldShowLlmModelAutocomplete,
+        isLlmModelAutocompleteOpen,
         activeLlmModelAutocompleteOptions,
         isOpenRouterTopWeeklyOnly,
         openRouterModelState,
         openRouterModelStateLabel,
-        openCodeGoModelStateLabel,
-        activeLlmProvider,
+        llmApiKeyPlaceholder,
         llmGenerationState,
         llmGenerationStateLabel,
         isLlmGenerateDisabled,
-        onSelectProvider,
+        onSelectModelAuthor,
         onInputModel,
         onSelectModel,
         onFocusModelInput,
@@ -75,6 +69,15 @@
     }: Props = $props();
 
     let activeModelId = $state<string | null>(null);
+    const shouldShowLlmModelAutocomplete = $derived(
+        isLlmModelAutocompleteOpen && activeLlmModelAutocompleteOptions.length > 0,
+    );
+    const showNoModelResults = $derived(
+        isLlmModelAutocompleteOpen &&
+            llmModelAuthor !== "" &&
+            llmModel.trim().length >= llmModelAutocompleteMinQueryLength &&
+            activeLlmModelAutocompleteOptions.length === 0,
+    );
     const activeModelIndex = $derived(
         activeLlmModelAutocompleteOptions.findIndex((model) => model.id === activeModelId),
     );
@@ -82,7 +85,7 @@
     function handleModelKeydown(event: KeyboardEvent) {
         if (isComposingKeyEvent(event)) return;
 
-        if (event.key === "Escape" && shouldShowLlmModelAutocomplete) {
+        if (event.key === "Escape" && (shouldShowLlmModelAutocomplete || showNoModelResults)) {
             event.preventDefault();
             event.stopPropagation();
             activeModelId = null;
@@ -116,22 +119,37 @@
 >
     <div class="llm-grid">
         <label class="llm-field">
-            <span>제공자</span>
+            <span>OpenRouter API 키</span>
+            <input
+                class="llm-secret-input"
+                type="text"
+                name="dc-code-paste-llm-token"
+                bind:value={llmApiKey}
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                inputmode="text"
+                spellcheck="false"
+                data-form-type="other"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                placeholder={llmApiKeyPlaceholder}
+                oninput={onInputApiKey}
+                onchange={onChangeApiKey}
+            />
+        </label>
+        <label class="llm-field">
+            <span>모델 제작사</span>
             <select
-                value={llmProvider}
-                onchange={(event) =>
-                    onSelectProvider(event.currentTarget.value)}
+                value={llmModelAuthor}
+                onchange={(event) => {
+                    activeModelId = null;
+                    onSelectModelAuthor(event.currentTarget.value);
+                }}
             >
-                {#each llmProviders as provider}
-                    <option
-                        value={provider.id}
-                        disabled={provider.supportsBrowserGeneration === false}
-                    >
-                        {provider.label}{provider.supportsBrowserGeneration ===
-                        false
-                            ? ` (${provider.browserGenerationBlockedReason ?? "사용 불가"})`
-                            : ""}
-                    </option>
+                <option value="">모든 제작사</option>
+                {#each llmModelAuthors as author (author.id)}
+                    <option value={author.id}>{author.label}</option>
                 {/each}
             </select>
         </label>
@@ -154,7 +172,7 @@
                         aria-autocomplete="list"
                         aria-haspopup="listbox"
                         aria-expanded={shouldShowLlmModelAutocomplete}
-                        aria-controls="llm-model-suggestions"
+                        aria-controls={shouldShowLlmModelAutocomplete ? "llm-model-suggestions" : undefined}
                         aria-activedescendant={shouldShowLlmModelAutocomplete && activeModelIndex >= 0
                             ? `llm-model-option-${activeModelIndex}`
                             : undefined}
@@ -192,60 +210,39 @@
                         </div>
                     {/if}
                 </div>
-                {#if llmProvider === "openrouter"}
-                    <label
-                        class="llm-model-filter"
-                        title="지난주 사용량 기준 상위 80개만 표시"
-                    >
-                        <input
-                            type="checkbox"
-                            checked={isOpenRouterTopWeeklyOnly}
-                            onchange={(event) =>
-                                onSetOpenRouterTopWeeklyOnly(
-                                    event.currentTarget.checked,
-                                )}
-                        />
-                        <span>주간 인기 80</span>
-                    </label>
-                    <button
-                        class="llm-model-refresh"
-                        type="button"
-                        title="모델 목록 새로고침"
-                        aria-label="모델 목록 새로고침"
-                        disabled={openRouterModelState === "loading"}
-                        onclick={onRefreshModels}
-                    >
-                        {#if openRouterModelState === "loading"}
-                            <span class="spin-icon"
-                                ><Loader2 size={14} /></span
-                            >
-                        {:else}
-                            <RotateCcw size={14} />
-                        {/if}
-                    </button>
-                {/if}
+                <label
+                    class="llm-model-filter"
+                    title="지난주 사용량 기준 상위 80개만 표시"
+                >
+                    <input
+                        type="checkbox"
+                        checked={isOpenRouterTopWeeklyOnly}
+                        onchange={(event) =>
+                            onSetOpenRouterTopWeeklyOnly(
+                                event.currentTarget.checked,
+                            )}
+                    />
+                    <span>주간 인기 80</span>
+                </label>
+                <button
+                    class="llm-model-refresh"
+                    type="button"
+                    title="모델 목록 새로고침"
+                    aria-label="모델 목록 새로고침"
+                    disabled={openRouterModelState === "loading"}
+                    onclick={onRefreshModels}
+                >
+                    {#if openRouterModelState === "loading"}
+                        <span class="spin-icon"><Loader2 size={14} /></span>
+                    {:else}
+                        <RotateCcw size={14} />
+                    {/if}
+                </button>
             </div>
+            {#if showNoModelResults}
+                <span role="status">검색과 일치하는 추천 모델이 없습니다. 모델 ID는 직접 입력할 수 있습니다.</span>
+            {/if}
         </div>
-        <label class="llm-field">
-            <span>API 키</span>
-            <input
-                class="llm-secret-input"
-                type="text"
-                name="dc-code-paste-llm-token"
-                bind:value={llmApiKey}
-                autocomplete="off"
-                autocapitalize="off"
-                autocorrect="off"
-                inputmode="text"
-                spellcheck="false"
-                data-form-type="other"
-                data-lpignore="true"
-                data-1p-ignore="true"
-                placeholder={activeLlmProvider.apiKeyPlaceholder}
-                oninput={onInputApiKey}
-                onchange={onChangeApiKey}
-            />
-        </label>
     </div>
     <label class="llm-field llm-prompt-field">
         <span>요청</span>
@@ -288,22 +285,14 @@
             class="markdown-status llm-status"
             >{llmGenerationStateLabel}</span
         >
-        {#if llmProvider === "openrouter"}
-            <span
-                role="status"
-                class:error={openRouterModelState === "error"}
-                class="markdown-status llm-status"
-                >{openRouterModelStateLabel}</span
-            >
-            {#if openRouterModelState === "error"}
-                <span class="llm-note">모델 칸에서 추천을 보거나 ID를 직접 입력할 수 있습니다.</span>
-            {/if}
-        {/if}
-        {#if llmProvider === "opencode-go"}
-            <span
-                class="markdown-status llm-status"
-                title="">{openCodeGoModelStateLabel}</span
-            >
+        <span
+            role="status"
+            class:error={openRouterModelState === "error"}
+            class="markdown-status llm-status"
+            >{openRouterModelStateLabel}</span
+        >
+        {#if openRouterModelState === "error"}
+            <span class="llm-note">모델 칸에서 추천을 보거나 ID를 직접 입력할 수 있습니다.</span>
         {/if}
         <span class="llm-note">키는 저장하지 않음</span>
     </div>
@@ -322,7 +311,7 @@
 
     .llm-grid {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
         align-items: start;
         gap: 10px;
     }

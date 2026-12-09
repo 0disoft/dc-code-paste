@@ -1,5 +1,79 @@
 import { expect, test } from "@playwright/test";
 
+test("filters OpenRouter models by catalog author without changing the request model", async ({
+  page,
+}) => {
+  const data = [
+    { id: "openai/gpt-test", name: "OpenAI: Shared Model" },
+    { id: "anthropic/claude-test", name: "Anthropic: Shared Model" },
+    { id: "google/gemini-test", name: "Google: Shared Model" },
+    ...Array.from({ length: 77 }, (_, index) => ({
+      id: `openai/ranked-${index}`,
+      name: "OpenAI: Ranked Model",
+    })),
+    { id: "new-maker/additional", name: "New Maker: Additional Model" },
+  ];
+  let catalogRequests = 0;
+  await page.route("https://openrouter.ai/api/v1/models**", (route) => {
+    catalogRequests += 1;
+    return route.fulfill({ json: { data } });
+  });
+  await page.route("https://openrouter.ai/api/v1/chat/completions", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ model: "manual/my-model" });
+    return route.fulfill({
+      json: { choices: [{ finish_reason: "stop", message: { content: "# MANUAL_MODEL" } }] },
+    });
+  });
+  await page.goto("./");
+  await expect(page.locator(".editor-surface:not([inert]) .article-editor")).toBeVisible();
+  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+  await page.getByRole("menuitem", { name: "AI 작성", exact: true }).click();
+
+  const panel = page.getByRole("region", { name: "AI 글 작성" });
+  const apiKey = panel.getByLabel("OpenRouter API 키", { exact: true });
+  await expect(apiKey).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "제공자" })).toHaveCount(0);
+  await expect(panel.getByText("주간 인기 80개", { exact: true })).toBeVisible();
+  const author = panel.getByRole("combobox", { name: "모델 제작사", exact: true });
+  await expect(author.getByRole("option")).toHaveText([
+    "모든 제작사",
+    "Anthropic (Claude)",
+    "Google (Gemini)",
+    "OpenAI",
+  ]);
+
+  const model = panel.getByRole("combobox", { name: "모델", exact: true });
+  const options = panel.getByRole("listbox", { name: "모델 추천" }).getByRole("option");
+  await model.fill("shared");
+  await expect(options).toHaveCount(3);
+  await author.selectOption("anthropic");
+  await expect(model).toHaveValue("shared");
+  await expect(options).toHaveAccessibleName("anthropic/claude-test Anthropic: Shared Model");
+  await model.press("ArrowDown");
+  await model.press("Enter");
+  await expect(model).toHaveValue("anthropic/claude-test");
+  await expect(options).toHaveCount(0);
+  expect(catalogRequests).toBe(1);
+
+  await model.clear();
+  const weekly = panel.getByRole("checkbox", { name: "주간 인기 80", exact: true });
+  await weekly.uncheck();
+  await expect(author.getByRole("option", { name: "New Maker" })).toHaveCount(1);
+  await author.selectOption("new-maker");
+  await expect(options).toHaveAccessibleName("new-maker/additional New Maker: Additional Model");
+  await weekly.check();
+  await expect(author).toHaveValue("");
+  await expect(author.getByRole("option", { name: "New Maker" })).toHaveCount(0);
+
+  await author.selectOption("google");
+  await apiKey.fill("mock-key");
+  await model.fill("manual/my-model");
+  await expect(panel.getByText(/검색과 일치하는 추천 모델이 없습니다/)).toBeVisible();
+  await panel.getByRole("textbox", { name: "요청", exact: true }).fill("글을 작성해줘");
+  await panel.getByRole("button", { name: "AI 글 생성하기", exact: true }).click();
+  await expect(page.getByLabel("Markdown 원문")).toHaveValue("# MANUAL_MODEL");
+});
+
 for (const mobile of [false, true]) {
   test(`shows long model names without clipping on ${mobile ? "mobile" : "desktop"}`, async ({
     page,
