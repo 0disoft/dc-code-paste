@@ -45,13 +45,17 @@ for (const mobile of [false, true]) {
         `# 글에 집중\n\n${Array.from({ length: 40 }, (_, index) => `문단 ${index + 1}. ${"읽던 문장과 편집 위치를 그대로 이어갑니다. ".repeat(4)}`).join("\n\n")}`,
       );
     await reviewAndReplaceMarkdown(page);
+    const paragraphs = editor.locator(":scope > p");
+    await expect(paragraphs).toHaveCount(40);
+    await expect(page.locator(".topbar-status")).toContainText("저장됨");
     await page.reload();
     await expect(page.getByRole("group", { name: "글쓰기 편집기", exact: true })).toHaveAttribute(
       "aria-busy",
       "false",
     );
+    await expect(paragraphs).toHaveCount(40);
     const original = await editor.textContent();
-    await editor.locator(":scope > p").nth(28).click();
+    await paragraphs.nth(28).click();
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
     const selection = await page.evaluate(() => window.getSelection()?.toString());
@@ -138,7 +142,7 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "블록 삽입 패널", exact: true }).click();
     await page.getByRole("button", { name: "제목 삽입", exact: true }).click();
     await expect(editor).toBeFocused();
-    await expect(editor.locator(":scope > p")).toHaveCount(39);
+    await expect(paragraphs).toHaveCount(39);
     await expect(editor.locator(":scope > h1")).toHaveCount(2);
     await expect(page.getByRole("complementary", { name: "블록 삽입", exact: true })).toBeHidden();
     await page.getByRole("button", { name: "실행 취소", exact: true }).click();
