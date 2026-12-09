@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test } from "@playwright/test";
 
 for (const mobile of [false, true]) {
@@ -19,9 +20,7 @@ for (const mobile of [false, true]) {
     await reviewAndReplaceMarkdown(page);
     const original = await editor.textContent();
     const sentence = editor.locator("p").first();
-    await sentence.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 0);
     const toolbar = page.getByRole("toolbar", { name: "선택한 글자 도구", exact: true });
     await expect(toolbar).toBeVisible();
     expect(
@@ -67,9 +66,7 @@ for (const mobile of [false, true]) {
       "aria-busy",
       "false",
     );
-    await sentence.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 0);
     await toolbar.getByRole("button", { name: "읽는 의도 선택", exact: true }).click();
     await toolbar.getByRole("button", { name: "읽는 의도 해제", exact: true }).click();
     await expect(sentence.locator("[data-reading-intent]")).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test } from "@playwright/test";
 
 test("keeps inline emphasis in the body font while code blocks use coding fonts", async ({
@@ -44,9 +45,7 @@ test("shows inherited text size instead of the previous selection's size", async
   await reviewAndReplaceMarkdown(page);
   await expect(page.locator(".article-editor")).toBeFocused();
   const paragraphs = page.locator(".article-editor > p");
-  await paragraphs.first().click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  await selectEditorParagraphs(page, 0);
   await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
     "선택한 글자에 적용됩니다.",
   );
@@ -57,9 +56,7 @@ test("shows inherited text size instead of the previous selection's size", async
   await paragraphs.last().click();
   await expect(size).toHaveValue("");
   await expect(page.getByRole("button", { name: "글자 꾸밈 초기화", exact: true })).toBeDisabled();
-  await paragraphs.first().click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  await selectEditorParagraphs(page, 0);
   await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
     "선택한 글자에 적용됩니다.",
   );
@@ -87,9 +84,7 @@ test("sets, exports and restores body and selected fonts without losing links or
   await expect(page.locator(".article-editor")).toHaveCSS("font-family", /Noto Serif KR/);
   await page.getByRole("tab", { name: "선택한 블록", exact: true }).click();
   const paragraphs = page.locator(".article-editor > p");
-  await paragraphs.first().click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  await selectEditorParagraphs(page, 0);
   await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
     "선택한 글자에 적용됩니다.",
   );
@@ -116,9 +111,7 @@ test("sets, exports and restores body and selected fonts without losing links or
     "Noto Serif KR,Batang,serif",
   );
   await page.getByRole("tab", { name: "선택한 블록", exact: true }).click();
-  await paragraphs.first().click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  await selectEditorParagraphs(page, 0);
   await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
     "선택한 글자에 적용됩니다.",
   );

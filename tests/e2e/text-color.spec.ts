@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["cleanEditorial", "darkEditorial"]) {
@@ -15,9 +16,7 @@ for (const theme of ["cleanEditorial", "darkEditorial"]) {
     await page.getByLabel("복사될 글 배경").selectOption(theme);
     await page.getByRole("tab", { name: "선택한 블록", exact: true }).click();
     const paragraph = page.locator(".article-editor > p").first();
-    await paragraph.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 0);
     await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
       "선택한 글자에 적용됩니다.",
     );

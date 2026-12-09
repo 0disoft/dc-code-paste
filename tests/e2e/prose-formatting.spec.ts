@@ -1,4 +1,5 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { expect, test, type Page } from "@playwright/test";
 
 async function loadMarkdown(page: Page, markdown: string) {
@@ -68,13 +69,10 @@ for (const mobile of [false, true]) {
     await expect(page.locator(".preview-surface").getByText("1.", { exact: true })).toBeVisible();
     await expect(page.locator(".preview-surface").getByText("2.", { exact: true })).toBeVisible();
     await page.getByRole("banner").getByRole("button", { name: "글쓰기", exact: true }).click();
-    await editor.locator("ol > li").first().click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+ArrowDown");
-    await page.keyboard.press("Shift+End");
+    await selectEditorParagraphs(page, 0, 1, ":scope > ol > li > p");
     await expect
       .poll(() => page.evaluate(() => window.getSelection()?.toString()))
-      .toContain("두 번째 항목");
+      .toMatch(/첫 항목\s+두 번째 항목/);
     if (mobile) await page.getByRole("button", { name: "블록 설정 패널", exact: true }).click();
     await expect(page.getByRole("region", { name: "선택 영역", exact: true })).toContainText(
       "선택한 글자에 적용됩니다.",

@@ -204,16 +204,18 @@ test("inserts code with exact indentation from the reader and restores its usage
   const editor = page.locator(".article-editor");
   await expect(editor).toBeFocused();
   await expect(reader).toBeHidden();
-  await expect(editor.locator("pre code")).toHaveText(text);
+  await expect(editor.locator("pre code")).toHaveJSProperty("textContent", text);
   expect(await copied(page, 1)).not.toContain("thoughtFragment");
   await expect(page.locator(".topbar-status")).toContainText("저장됨");
   await page.reload();
-  await expect(editor.locator("pre code")).toHaveText(text);
+  await expect(editor.locator("pre code")).toHaveJSProperty("textContent", text);
   await openFragments(page);
   await card.getByText("넣은 자리 보기", { exact: true }).click();
   await expect(card.locator(".fragment-use")).toHaveAttribute("data-use-state", "linked");
   await card.getByRole("button", { name: "조각 1 넣은 자리 1 구간 1 이동", exact: true }).click();
-  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(text);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().replace(/\r\n/g, "\n")))
+    .toBe(text);
 });
 
 test("keeps fragments beside editable prose, preserves unfinished edits across presentations, and opens settings on request", async ({
