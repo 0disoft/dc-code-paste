@@ -11,7 +11,7 @@ import {
   type PublicationSnapshot,
   type RenderedPublication,
   type WorkspaceCopyState,
-  type CopyChannel,
+  type CopyTaskChannel,
 } from "#lib/state/workspace-export.ts";
 
 vi.mock("#lib/dc/export-document.ts", () => ({
@@ -377,7 +377,7 @@ describe("copy feedback lifecycle", () => {
 
 describe("exclusive clipboard tasks", () => {
   it("blocks another channel until the current clipboard write finishes", async () => {
-    const publish = vi.fn<(channel: CopyChannel | null) => void>();
+    const publish = vi.fn<(channel: CopyTaskChannel | null) => void>();
     const controller = createCopyTaskController(publish);
     const gate = deferred();
     const first = controller.run("preview", async () => {
@@ -396,7 +396,7 @@ describe("exclusive clipboard tasks", () => {
   });
 
   it("releases the pending state after failure so the user can retry", async () => {
-    const publish = vi.fn<(channel: CopyChannel | null) => void>();
+    const publish = vi.fn<(channel: CopyTaskChannel | null) => void>();
     const controller = createCopyTaskController(publish);
     await expect(
       controller.run("source", async () => {
@@ -408,7 +408,7 @@ describe("exclusive clipboard tasks", () => {
   });
 
   it("ignores completion after the workspace is disposed", async () => {
-    const publish = vi.fn<(channel: CopyChannel | null) => void>();
+    const publish = vi.fn<(channel: CopyTaskChannel | null) => void>();
     const controller = createCopyTaskController(publish);
     const gate = deferred();
     const pending = controller.run("preview", async () => {

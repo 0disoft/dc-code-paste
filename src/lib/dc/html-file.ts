@@ -1,4 +1,4 @@
-import { downloadTextFile } from "#lib/dc/download-text-file.ts";
+import { downloadTextFile } from "#lib/dc/download-file.ts";
 
 export function createReadableHtmlFile(html: string) {
   return {

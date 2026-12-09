@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getContext, tick, untrack } from "svelte";
     import X from "@lucide/svelte/icons/x";
-    import { downloadTextFile } from "#lib/dc/download-text-file.ts";
+    import { downloadTextFile } from "#lib/dc/download-file.ts";
     import type { MarkdownExport, MarkdownExportLoss } from "#lib/dc/export-markdown.ts";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";

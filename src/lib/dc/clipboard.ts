@@ -139,6 +139,22 @@ export async function copyDcHtmlWhenReady(
   await copyDcHtmlFallback(await htmlPromise, plainText);
 }
 
+export async function tryCopyPng(png: Promise<Blob>): Promise<boolean> {
+  if (
+    typeof ClipboardItem === "undefined" ||
+    typeof navigator === "undefined" ||
+    !navigator.clipboard?.write
+  )
+    return false;
+  try {
+    // Start the write during the click so WebKit retains user activation.
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function copyPlainText(text: string): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {

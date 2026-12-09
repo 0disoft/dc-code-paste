@@ -5,12 +5,15 @@
     import Check from "@lucide/svelte/icons/check";
     import Loader2 from "@lucide/svelte/icons/loader-circle";
     import Clipboard from "@lucide/svelte/icons/clipboard";
+    import Image from "@lucide/svelte/icons/image";
     import Monitor from "@lucide/svelte/icons/monitor";
     import Smartphone from "@lucide/svelte/icons/smartphone";
     import ReadingLayoutComparison from "./ReadingLayoutComparison.svelte";
     import { readingLayoutOptions } from "#lib/editor/reading-layout.ts";
     import EmphasisReview from "./EmphasisReview.svelte";
     import type { EmphasisPassage } from "#lib/editor/emphasis-review.ts";
+    import { downloadBlobFile } from "#lib/dc/download-file.ts";
+    import { PreviewPngSizeError, renderPreviewPng } from "#lib/dc/preview-png.ts";
 
     type Props = {
         hidden?: boolean;
@@ -24,6 +27,16 @@
     let comparing = $state(false);
     let reviewing = $state(false);
     let comparisonToggle = $state<HTMLButtonElement>();
+    let previewSurface = $state<HTMLDivElement>();
+    type PngFeedback = "copied" | "error" | "too-large" | Blob;
+    let pngResult = $state<{ html: string; width: typeof previewWidth; feedback: PngFeedback }>();
+    const pngFeedback = $derived(
+        pngResult?.html === workspace.html && pngResult.width === previewWidth
+            ? pngResult.feedback
+            : undefined,
+    );
+    const pngDownload = $derived(typeof pngFeedback === "object" ? pngFeedback : undefined);
+    const pngBusy = $derived(workspace.activeCopyChannel === "png");
     const layoutLabel = $derived(readingLayoutOptions.find((item) => item.value === workspace.readingLayout)!.label);
     const widths = [
         { value: "fit", label: "맞춤", width: "100%" },
@@ -39,6 +52,23 @@
               ? "업데이트 실패"
               : "업데이트 완료",
     );
+
+    async function copyPng() {
+        const surface = previewSurface;
+        if (!surface) return;
+        const source = { html: workspace.html, width: previewWidth };
+        pngResult = undefined;
+        try {
+            const feedback = await workspace.copyPreviewPng(() => renderPreviewPng(surface));
+            if (feedback) pngResult = { ...source, feedback };
+        } catch (error) {
+            pngResult = { ...source, feedback: error instanceof PreviewPngSizeError ? "too-large" : "error" };
+        }
+    }
+
+    function downloadPng() {
+        if (pngDownload && workspace.canCopySource) downloadBlobFile("dc-code-paste.png", pngDownload);
+    }
 </script>
 
 <div class="canvas-view" hidden={hidden}>
@@ -109,6 +139,26 @@
                     {/if}
                     <span>{workspace.sourceCopyLabel}</span>
                 </button>
+            {:else if !comparing && !reviewing}
+                <button
+                    class="ui-btn ui-btn--outline"
+                    type="button"
+                    disabled={!previewSurface || !workspace.canCopySource || workspace.isCopyDisabled}
+                    aria-busy={pngBusy}
+                    onclick={copyPng}
+                >
+                    {#if pngBusy}
+                        <span class="spin-icon"><Loader2 size={15} aria-hidden="true" /></span>
+                    {:else}
+                        <Image size={15} aria-hidden="true" />
+                    {/if}
+                    {pngBusy ? "PNG 생성 중" : "PNG 복사"}
+                </button>
+                {#if pngDownload}
+                    <button class="ui-btn ui-btn--outline" type="button" disabled={!workspace.canCopySource} onclick={downloadPng}>
+                        PNG 다운로드
+                    </button>
+                {/if}
             {/if}
             <button id="publish-roundtrip-compare" class="ui-btn ui-btn--outline" type="button" disabled={!workspace.lastCopiedOutput} onclick={() => workspace.openCopiedOutput("returned")}>
                 붙여넣기 비교
@@ -126,6 +176,18 @@
         </div>
     {/if}
 
+    {#if workspace.previewMode === "rendered" && !comparing && !reviewing && workspace.canCopySource}
+        {#if pngFeedback === "copied"}
+            <p class="canvas-notice" role="status">PNG 이미지를 복사했습니다.</p>
+        {:else if pngDownload}
+            <p class="canvas-notice" role="status">클립보드에 이미지를 복사할 수 없습니다. PNG를 다운로드할 수 있습니다.</p>
+        {:else if pngFeedback === "too-large" || pngFeedback === "error"}
+            <p class="canvas-notice is-error" role="alert">
+                {pngFeedback === "too-large" ? "글이 너무 길어 한 장의 PNG로 만들 수 없습니다." : "PNG 이미지를 만들지 못했습니다. 다시 시도해 주세요."}
+            </p>
+        {/if}
+    {/if}
+
     <div class="canvas-scroll">
         {#if workspace.previewMode === "rendered"}
             {#if reviewing}
@@ -139,6 +201,7 @@
                 class="preview-surface"
                 class:preview-surface-dark={workspace.documentTheme === "darkEditorial"}
                 style:width={selectedWidth.width}
+                bind:this={previewSurface}
             >
                 {#if workspace.html}
                     {@html workspace.html}

@@ -74,13 +74,14 @@ function scheduleCopiedStateReset({
 }
 
 export type CopyChannel = "preview" | "source" | "guide" | "saved";
+export type CopyTaskChannel = CopyChannel | "png";
 
 /** Clipboard writes from all entry points share one in-flight task. */
-export function createCopyTaskController(publish: (channel: CopyChannel | null) => void) {
+export function createCopyTaskController(publish: (channel: CopyTaskChannel | null) => void) {
   let active = false;
   let disposed = false;
   return {
-    async run(channel: CopyChannel, task: () => Promise<void>) {
+    async run(channel: CopyTaskChannel, task: () => Promise<void>) {
       if (active || disposed) return false;
       active = true;
       publish(channel);

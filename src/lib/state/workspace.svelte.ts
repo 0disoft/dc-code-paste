@@ -72,7 +72,7 @@ import {
   readCopiedOutput,
   type CopiedOutput,
 } from "#lib/editor/copied-output.ts";
-import { copyDcHtml, copyPlainText } from "#lib/dc/clipboard.ts";
+import { copyDcHtml, copyPlainText, tryCopyPng } from "#lib/dc/clipboard.ts";
 import { exportDocumentToPlainText } from "#lib/dc/export-plain-text.ts";
 import {
   clearWritingDefaults,
@@ -243,7 +243,7 @@ import {
   copyRenderedHtml,
   createCopyFeedbackController,
   createCopyTaskController,
-  type CopyChannel,
+  type CopyTaskChannel,
   type PublicationSnapshot,
   type RenderedPublication,
   createWorkspacePreviewRenderer,
@@ -423,7 +423,7 @@ export function createWorkspaceState() {
   let isCopiedOutputOpen = $state(false);
   let copiedOutputInitialView = $state<"current" | "returned">("current");
   let savedOutputCopyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
-  let activeCopyChannel = $state<CopyChannel | null>(null);
+  let activeCopyChannel = $state<CopyTaskChannel | null>(null);
 
   let sourceCopyState = $state<"idle" | "copied" | "error" | "render-error">("idle");
 
@@ -3180,6 +3180,17 @@ export function createWorkspaceState() {
     return copyPublishedHtml(output, "source");
   }
 
+  async function copyPreviewPng(render: () => Promise<Blob>): Promise<"copied" | Blob | undefined> {
+    if (!canCopySource || isCopyDisabled) return;
+    let result: "copied" | Blob | undefined;
+    await copyTasks.run("png", async () => {
+      const png = render();
+      const [blob, copied] = await Promise.all([png, tryCopyPng(png)]);
+      result = copied ? "copied" : blob;
+    });
+    return result;
+  }
+
   async function copyPublishedHtml(output: RenderedPublication, channel: CopiedOutput["channel"]) {
     return copyTasks.run(channel, async () => {
       const operation = copyFeedback.begin(channel, (value) => {
@@ -4621,6 +4632,7 @@ export function createWorkspaceState() {
     applyWritingTemplate,
     copyPreview,
     copySourceHtml,
+    copyPreviewPng,
     copyLlmAuthoringGuide,
     generateMarkdownWithLlm,
     toggleToolPanel,
