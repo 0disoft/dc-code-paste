@@ -1,6 +1,6 @@
 {
   "name": "dc-code-paste",
-  "version": "0.10.6",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "imports": {
@@ -14,6 +14,7 @@
     "typecheck:go": "svelte-kit sync && tsc --noEmit -p tsconfig.json --checkers 2",
     "test": "vitest",
     "test:e2e": "playwright test",
+    "test:pages": "playwright test --config playwright.pages.config.ts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",

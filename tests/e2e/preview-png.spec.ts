@@ -67,26 +67,32 @@ test("copies the full preview as a PNG at the selected preview width", async ({ 
   expect(image.colors).toBeGreaterThan(8);
 });
 
-test("offers the generated PNG as a download when clipboard access is denied", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        write() {
-          return Promise.reject(new DOMException("Clipboard blocked", "NotAllowedError"));
+test(
+  "offers the generated PNG as a download when clipboard access is denied",
+  {
+    tag: "@pages-smoke",
+  },
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          write() {
+            return Promise.reject(new DOMException("Clipboard blocked", "NotAllowedError"));
+          },
         },
-      },
+      });
     });
-  });
-  await openReadyEditor(page);
-  await page.getByRole("button", { name: "미리보기", exact: true }).click();
-  await page.getByRole("button", { name: "PNG 복사", exact: true }).click();
-  const downloadButton = page.getByRole("button", { name: "PNG 다운로드", exact: true });
-  await expect(downloadButton).toBeVisible();
-  const downloaded = page.waitForEvent("download");
-  await downloadButton.click();
-  const png = await downloaded;
-  expect(png.suggestedFilename()).toBe("dc-code-paste.png");
-  expect((await readFile(await png.path())).subarray(0, 8).toString("hex")).toBe(
-    "89504e470d0a1a0a",
-  );
-});
+    await openReadyEditor(page);
+    await page.getByRole("button", { name: "미리보기", exact: true }).click();
+    await page.getByRole("button", { name: "PNG 복사", exact: true }).click();
+    const downloadButton = page.getByRole("button", { name: "PNG 다운로드", exact: true });
+    await expect(downloadButton).toBeVisible();
+    const downloaded = page.waitForEvent("download");
+    await downloadButton.click();
+    const png = await downloaded;
+    expect(png.suggestedFilename()).toBe("dc-code-paste.png");
+    expect((await readFile(await png.path())).subarray(0, 8).toString("hex")).toBe(
+      "89504e470d0a1a0a",
+    );
+  },
+);

@@ -83,28 +83,34 @@ for (const mobile of [false, true]) {
   });
 }
 
-test("offers the same manual recovery when source copy fails", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async () => {
-          throw new Error("Denied");
+test(
+  "offers the same manual recovery when source copy fails",
+  {
+    tag: "@pages-smoke",
+  },
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async () => {
+            throw new Error("Denied");
+          },
         },
-      },
+      });
+      document.execCommand = () => false;
     });
-    document.execCommand = () => false;
-  });
-  await page.goto("./");
-  await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
-  await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
-  await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
-  const original = page.getByLabel("복사용 HTML 원문", { exact: true });
-  await expect(original).not.toHaveValue("");
-  const html = await original.inputValue();
-  await page.getByRole("button", { name: "원문 복사", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "자동 복사가 막혔습니다", exact: true });
-  await expect(dialog.getByLabel("수동 복사용 HTML 원문")).toHaveValue(html);
-  await dialog.getByRole("button", { name: "복사 도움 닫기" }).click();
-  await expect(dialog).not.toBeVisible();
-  await expect(original).toBeVisible();
-});
+    await page.goto("./");
+    await expect(page.locator(".article-editor")).toContainText("DC-CODE-PASTE");
+    await page.getByRole("button", { name: "더보기 메뉴", exact: true }).click();
+    await page.getByRole("menuitem", { name: "HTML 원문 보기", exact: true }).click();
+    const original = page.getByLabel("복사용 HTML 원문", { exact: true });
+    await expect(original).not.toHaveValue("");
+    const html = await original.inputValue();
+    await page.getByRole("button", { name: "원문 복사", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "자동 복사가 막혔습니다", exact: true });
+    await expect(dialog.getByLabel("수동 복사용 HTML 원문")).toHaveValue(html);
+    await dialog.getByRole("button", { name: "복사 도움 닫기" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(original).toBeVisible();
+  },
+);

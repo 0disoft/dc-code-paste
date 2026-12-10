@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -53,6 +53,23 @@ jobs:
         env:
           BASE_PATH: /dc-code-paste
         run: bun run build
+
+      - name: Install browser engines and system dependencies
+        if: vars.ENABLE_PAGES_DEPLOY == 'true'
+        run: bunx --no-install playwright install --with-deps chromium firefox webkit
+
+      - name: Test the Pages artifact
+        if: vars.ENABLE_PAGES_DEPLOY == 'true'
+        run: bun run test:pages
+
+      - name: Upload Pages test diagnostics
+        if: failure() && vars.ENABLE_PAGES_DEPLOY == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pages-browser-diagnostics
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload artifact
         if: vars.ENABLE_PAGES_DEPLOY == 'true'

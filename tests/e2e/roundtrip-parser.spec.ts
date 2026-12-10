@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import type {} from "../fixtures/roundtrip-browser.ts";
@@ -116,6 +116,40 @@ test("extracts inert clipboard HTML, preserves code, compares equivalent lists a
     expect(result.safeRecovery.html).toMatch(/color:\s*red/);
     expect(result.stale).toContain("구간이 바뀌었습니다");
     expect(result.deep).toContain("구조가 너무 깊습니다");
+
+    const capture = JSON.parse(
+      await readFile(new URL("../fixtures/dc-paste-captured.json", import.meta.url), "utf8"),
+    ) as { original: string; rich: string; source: string };
+    const comparison = await page.evaluate(({ original, rich, source }) => {
+      const api = window.roundtripTest;
+      const before = api.snapshot(original);
+      return [rich, source].map((html) => {
+        const after = api.snapshot(html);
+        const { changes, linksChanged, listsChanged, stylesChanged } = api.compare(before, after);
+        return {
+          changes: changes.flatMap(({ before }) => before.map(({ text }) => text)),
+          linksChanged,
+          listsChanged,
+          stylesChanged,
+          text: after.blocks.map(({ text }) => text),
+          originalText: before.blocks.map(({ text }) => text),
+        };
+      });
+    }, capture);
+    const [rich, source] = comparison;
+    expect(rich).toMatchObject({
+      changes: ["항목", "값"],
+      linksChanged: false,
+      listsChanged: false,
+      stylesChanged: true,
+    });
+    expect(source).toMatchObject({
+      changes: [],
+      linksChanged: false,
+      listsChanged: false,
+      stylesChanged: false,
+    });
+    for (const { text, originalText } of comparison) expect(text).toEqual(originalText);
   } finally {
     await rm(target, { recursive: true, force: true });
   }
