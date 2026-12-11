@@ -75,6 +75,7 @@
                 <button class="ui-btn ui-btn--icon ui-btn--outline" type="button" aria-label="복사 결과 닫기" onclick={close}><X size={18} aria-hidden="true" /></button>
             </header>
             <p class="change-note" role="status">{changeLabel}</p>
+            <p class="ui-hint">{output.channel === "source" ? "복사한 원문은 디씨 HTML 모드에 붙여넣으세요." : "복사한 글은 디씨 일반 모드에 붙여넣으세요."} 서식이나 내용이 달라졌다면 붙여넣은 결과와 비교해서 필요한 구간을 다시 복사할 수 있어요.</p>
             {#if !workspace.copiedOutputPersisted}<p class="ui-hint" role="status">브라우저에 보관하지 못해 이번 결과는 이 탭에서만 볼 수 있습니다. 탭을 닫기 전에 파일로 저장해 주세요.</p>{/if}
             <div class="output-actions">
                 <button class="ui-btn ui-btn--primary" type="button" disabled={workspace.isCopying} onclick={workspace.copySavedOutput}>{workspace.activeCopyChannel === "saved" ? "복사 중" : workspace.savedOutputCopyState === "copied" ? "다시 복사됨" : output.channel === "source" ? "같은 HTML 원문 다시 복사" : "같은 결과 다시 복사"}</button>

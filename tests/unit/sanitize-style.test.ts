@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compositeColor,
+  renderedTextContrast,
   joinStyle,
   sanitizeColor,
   sanitizeReadableTextColor,
@@ -17,6 +18,15 @@ function contrastOfHex(foreground: string, background: string): number {
   const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
+
+it("measures contrast after the post's night inversion and rendered text opacity", () => {
+  expect(renderedTextContrast("#888888", "#ffffff", false)).toBeLessThan(4.5);
+  expect(renderedTextContrast("#888888", "#ffffff", true)).toBeCloseTo(
+    contrastOfHex("#777777", "#000000"),
+  );
+  expect(renderedTextContrast("#000000", "#ffffff", false, 0.45)).toBeLessThan(4.5);
+  expect(renderedTextContrast("transparent", "#ffffff", false)).toBeUndefined();
+});
 
 describe("sanitizeColor", () => {
   it("converts hex colors to oklch for internal contrast checks", () => {

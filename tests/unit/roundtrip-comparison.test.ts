@@ -125,6 +125,35 @@ it("bounds alignment work while still keeping all unmatched passages", () => {
   expect(() => roundtripPlainSnapshot("글\n".repeat(4001))).toThrow("구간이 너무 많습니다");
 });
 
+it("uses ordered unique anchors to locate only the changed passages in a long article", () => {
+  const common = Array.from({ length: 1800 }, (_, index) => `중간 문단 ${index}`);
+  const before = snapshot(["원래 시작", ...common, "원래 끝"]);
+  const after = snapshot(["바뀐 시작", ...common, "바뀐 끝"]);
+  before.blocks[625].details = { links: [], formatting: "bold" };
+  after.blocks[625].details = { links: [], formatting: "" };
+
+  expect(compareRoundtrip(before, after)).toMatchObject({
+    coarse: false,
+    changes: [
+      { kind: "changed", before: [{ index: 0 }], after: [{ index: 0 }] },
+      { kind: "format", before: [{ index: 625 }], details: ["formatting"] },
+      { kind: "changed", before: [{ index: 1801 }], after: [{ index: 1801 }] },
+    ],
+  });
+});
+
+it("keeps large unresolved duplicate spans bounded and reports isolated edits precisely", () => {
+  const duplicated = (value: string) => Array.from({ length: 1200 }, () => value);
+  const before = snapshot([...duplicated("기존"), "유일한 기준", "마지막 문단"]);
+  const after = snapshot([...duplicated("변경"), "유일한 기준", "바뀐 마지막 문단"]);
+  const result = compareRoundtrip(before, after);
+  expect(result.coarse).toBe(true);
+  expect(result.changes).toHaveLength(2);
+  expect(result.changes[0].before).toHaveLength(1200);
+  expect(result.changes[1].before.map(({ index }) => index)).toEqual([1201]);
+  expect(result.changes[1].after.map(({ index }) => index)).toEqual([1201]);
+});
+
 it("handles empty sides and long matching prefixes without unnecessary coarse comparisons", () => {
   expect(compareRoundtrip(snapshot([]), snapshot([])).changes).toEqual([]);
   expect(compareRoundtrip(snapshot(["원문"]), snapshot([])).changes[0].kind).toBe("missing");

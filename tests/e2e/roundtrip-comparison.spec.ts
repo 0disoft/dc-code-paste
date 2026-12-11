@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 type CapturedWindow = typeof window & {
   copiedFragments: string[];
   copiedPlain: string[];
+  copiedSource: string[];
   denyFragment: boolean;
 };
 
@@ -13,9 +14,13 @@ async function setup(page: Page, showLineNumbers = false) {
     const captured = window as CapturedWindow;
     captured.copiedFragments = [];
     captured.copiedPlain = [];
+    captured.copiedSource = [];
     captured.denyFragment = false;
     Object.defineProperty(navigator, "clipboard", {
       value: {
+        writeText: async (value: string) => {
+          captured.copiedSource.push(value);
+        },
         write: async (items: ClipboardItem[]) => {
           if (captured.denyFragment) throw new Error("Clipboard denied");
           captured.copiedFragments.push(await (await items[0].getType("text/html")).text());
@@ -154,6 +159,26 @@ for (const mobile of [false, true]) {
     await expect(result).toContainText("목록 그대로");
   });
 }
+
+test("recopies a changed passage as HTML source for the DC HTML editor", async ({ page }) => {
+  const output = await setup(page);
+  const originalRecord = await readWorkspaceRaw(page, "copies");
+  const dialog = await open(page);
+  await paste(page, output.html.replace("보존할 문장", "바뀐 문장"));
+  await dialog.getByRole("button", { name: "붙여넣기 결과 비교", exact: true }).click();
+  const comparison = dialog.getByRole("region", { name: "붙여넣기 비교 결과", exact: true });
+  const modes = comparison.getByRole("group", { name: "구간 복구 방식" });
+  await modes.getByRole("button", { name: "HTML 원문", exact: true }).click();
+  await comparison.getByRole("button", { name: "복사 당시 구간 2 다시 복사", exact: true }).click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "선택한 구간의 HTML 원문" }),
+  ).toBeVisible();
+  const fragment = await page.evaluate(() => (window as CapturedWindow).copiedSource.at(-1));
+  expect(fragment).toContain("<strong");
+  expect(fragment).toContain("보존할 문장");
+  expect(fragment).not.toContain("남길 문장");
+  expect(await readWorkspaceRaw(page, "copies")).toBe(originalRecord);
+});
 
 test("locates format-only changes and restores the exact list marker and code indentation", async ({
   page,

@@ -26,6 +26,10 @@
     let previewWidth = $state<"fit" | "desktop" | "mobile">("fit");
     let comparing = $state(false);
     let reviewing = $state(false);
+    let publishing = $state(false);
+    let publicationDevice = $state<"desktop" | "mobile">();
+    let publicationTone = $state<"day" | "night">("day");
+    const showPublication = $derived(publishing && workspace.previewMode === "rendered");
     let comparisonToggle = $state<HTMLButtonElement>();
     let previewSurface = $state<HTMLDivElement>();
     type PngFeedback = "copied" | "error" | "too-large" | Blob;
@@ -78,6 +82,12 @@
     function downloadPng() {
         if (pngDownload && workspace.canCopySource) downloadBlobFile("dc-code-paste.png", pngDownload);
     }
+
+    function showPublishedArticle() {
+        comparing = reviewing = false;
+        workspace.previewMode = "rendered";
+        publishing = true;
+    }
 </script>
 
 <div class="canvas-view" hidden={hidden}>
@@ -92,7 +102,7 @@
         </div>
 
         <div class="preview-tools">
-            {#if workspace.previewMode === "rendered"}
+            {#if workspace.previewMode === "rendered" && !showPublication}
                 <button class="ui-btn ui-btn--outline" type="button" aria-expanded={comparing} aria-controls="reading-layout-comparison" onclick={() => { comparing = !comparing; if (comparing) reviewing = false; }} bind:this={comparisonToggle}>
                     {comparing ? "비교 닫기" : "배치 비교"}
                 </button>
@@ -115,18 +125,26 @@
             <span class="status-pill" aria-label="현재 읽기 배치">{layoutLabel}</span>
             <div class="ui-segmented" aria-label="미리보기 형식">
                 <button
-                    class:is-active={workspace.previewMode === "rendered"}
+                    class:is-active={workspace.previewMode === "rendered" && !showPublication}
                     type="button"
-                    aria-pressed={workspace.previewMode === "rendered"}
-                    onclick={() => (workspace.previewMode = "rendered")}
+                    aria-pressed={workspace.previewMode === "rendered" && !showPublication}
+                    onclick={() => { publishing = false; workspace.previewMode = "rendered"; }}
                 >
                     미리보기
+                </button>
+                <button
+                    class:is-active={showPublication}
+                    type="button"
+                    aria-pressed={showPublication}
+                    onclick={showPublishedArticle}
+                >
+                    게시 화면
                 </button>
                 <button
                     class:is-active={workspace.previewMode === "source"}
                     type="button"
                     aria-pressed={workspace.previewMode === "source"}
-                    onclick={() => (workspace.previewMode = "source")}
+                    onclick={() => { publishing = false; workspace.previewMode = "source"; }}
                 >
                     HTML
                 </button>
@@ -148,7 +166,7 @@
                     {/if}
                     <span>{workspace.sourceCopyLabel}</span>
                 </button>
-            {:else if !comparing && !reviewing}
+            {:else if !comparing && !reviewing && !showPublication}
                 <button
                     class="ui-btn ui-btn--outline"
                     type="button"
@@ -185,7 +203,7 @@
         </div>
     {/if}
 
-    {#if workspace.previewMode === "rendered" && !comparing && !reviewing && workspace.canCopySource}
+    {#if workspace.previewMode === "rendered" && !comparing && !reviewing && !showPublication && workspace.canCopySource}
         {#if pngFeedback === "copied"}
             <p class="canvas-notice" role="status">PNG 이미지를 복사했습니다.</p>
         {:else if pngDownload}
@@ -199,7 +217,25 @@
 
     <div class="canvas-scroll">
         {#if workspace.previewMode === "rendered"}
-            {#if reviewing}
+            {#if showPublication}
+                {#if !hidden && workspace.previewArticle && !workspace.isRendering && !workspace.previewError}
+                    {#await import("./PublicationPreview.svelte")}
+                        <p class="canvas-notice" role="status">게시 화면을 여는 중</p>
+                    {:then { default: PublicationPreview }}
+                        <PublicationPreview
+                            article={workspace.previewArticle}
+                            device={publicationDevice ?? (previewWidth === "mobile" ? "mobile" : "desktop")}
+                            tone={publicationTone}
+                            ondevice={(device) => publicationDevice = device}
+                            ontone={(tone) => publicationTone = tone}
+                        />
+                    {:catch}
+                        <p class="canvas-notice is-error" role="alert">게시 화면을 열지 못했어요.</p>
+                    {/await}
+                {:else if !hidden && !workspace.previewError}
+                    <p class="canvas-notice" role="status">게시 본문을 만드는 중</p>
+                {/if}
+            {:else if reviewing}
                 {#await import("./EmphasisReview.svelte")}
                     <p class="canvas-notice" role="status">강조 점검을 여는 중</p>
                 {:then { default: EmphasisReview }}

@@ -68,6 +68,47 @@ function compareBlockDetails(before: RoundtripBlock, after: RoundtripBlock): Rou
   return details;
 }
 
+type Anchor = { left: number; right: number };
+const maxAlignmentCells = 1_000_000;
+
+function uniquePositions(keys: readonly string[]) {
+  const positions = new Map<string, number>();
+  keys.forEach((value, index) => positions.set(value, positions.has(value) ? -1 : index));
+  return positions;
+}
+
+/** Keep unique pairs in reading order, even when some of them were moved. */
+function uniqueAnchors(first: readonly string[], second: readonly string[]): Anchor[] {
+  const leftPositions = uniquePositions(first);
+  const rightPositions = uniquePositions(second);
+  const candidates: Anchor[] = [];
+  for (const [value, left] of leftPositions) {
+    const right = rightPositions.get(value) ?? -1;
+    if (left >= 0 && right >= 0) candidates.push({ left, right });
+  }
+
+  // Find the longest increasing sequence of right-side indices.
+  const tails: number[] = [];
+  const previous = new Int32Array(candidates.length).fill(-1);
+  for (let index = 0; index < candidates.length; index++) {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (candidates[tails[middle]].right < candidates[index].right) low = middle + 1;
+      else high = middle;
+    }
+    previous[index] = tails[low - 1] ?? -1;
+    tails[low] = index;
+  }
+
+  const anchors: Anchor[] = [];
+  for (let index = tails.at(-1) ?? -1; index >= 0; index = previous[index]) {
+    anchors.push(candidates[index]);
+  }
+  return anchors.reverse();
+}
+
 /** Align unchanged passages first, with a bounded matrix for long pasted articles. */
 export function compareRoundtrip(
   before: RoundtripSnapshot,
@@ -92,7 +133,10 @@ export function compareRoundtrip(
   }
   const first = before.blocks.slice(start, beforeEnd);
   const second = after.blocks.slice(start, afterEnd);
-  const coarse = (first.length + 1) * (second.length + 1) > 1_000_000;
+  const firstKeys = first.map(key);
+  const secondKeys = second.map(key);
+  let remainingCells = maxAlignmentCells;
+  let coarse = false;
   const changes: RoundtripChange[] = [];
   function compareAligned(beforeBlock: RoundtripBlock, afterBlock: RoundtripBlock) {
     const details = compareBlockDetails(beforeBlock, afterBlock);
@@ -127,38 +171,82 @@ export function compareRoundtrip(
     removed = [];
     added = [];
   }
-  if (coarse) {
-    removed = first;
-    added = second;
-  } else {
-    const width = second.length + 1;
-    const matrix = new Uint16Array((first.length + 1) * width);
-    for (let left = first.length - 1; left >= 0; left--) {
-      for (let right = second.length - 1; right >= 0; right--) {
-        matrix[left * width + right] =
-          key(first[left]) === key(second[right])
-            ? matrix[(left + 1) * width + right + 1] + 1
-            : Math.max(matrix[(left + 1) * width + right], matrix[left * width + right + 1]);
+  function alignGap(leftStart: number, rightStart: number, leftEnd: number, rightEnd: number) {
+    // Anchors can also expose runs of equal, repeated blocks on either edge.
+    while (
+      leftStart < leftEnd &&
+      rightStart < rightEnd &&
+      firstKeys[leftStart] === secondKeys[rightStart]
+    )
+      compareAligned(first[leftStart++], second[rightStart++]);
+    let suffix = 0;
+    while (
+      leftStart < leftEnd &&
+      rightStart < rightEnd &&
+      firstKeys[leftEnd - 1] === secondKeys[rightEnd - 1]
+    ) {
+      leftEnd--;
+      rightEnd--;
+      suffix++;
+    }
+
+    const height = leftEnd - leftStart + 1;
+    const width = rightEnd - rightStart + 1;
+    const cells = height * width;
+    if (height === 1 || width === 1 || cells > remainingCells) {
+      coarse ||= height > 1 && width > 1;
+      removed = first.slice(leftStart, leftEnd);
+      added = second.slice(rightStart, rightEnd);
+    } else {
+      remainingCells -= cells;
+      const matrix = new Uint16Array(cells);
+      for (let left = height - 2; left >= 0; left--) {
+        for (let right = width - 2; right >= 0; right--) {
+          matrix[left * width + right] =
+            firstKeys[leftStart + left] === secondKeys[rightStart + right]
+              ? matrix[(left + 1) * width + right + 1] + 1
+              : Math.max(matrix[(left + 1) * width + right], matrix[left * width + right + 1]);
+        }
+      }
+      let left = 0;
+      let right = 0;
+      while (left < height - 1 || right < width - 1) {
+        if (
+          left < height - 1 &&
+          right < width - 1 &&
+          firstKeys[leftStart + left] === secondKeys[rightStart + right]
+        ) {
+          flush();
+          compareAligned(first[leftStart + left++], second[rightStart + right++]);
+        } else if (
+          left < height - 1 &&
+          (right === width - 1 ||
+            matrix[(left + 1) * width + right] >= matrix[left * width + right + 1])
+        ) {
+          removed.push(first[leftStart + left++]);
+        } else {
+          added.push(second[rightStart + right++]);
+        }
       }
     }
-    let left = 0;
-    let right = 0;
-    while (left < first.length || right < second.length) {
-      if (left < first.length && right < second.length && key(first[left]) === key(second[right])) {
-        flush();
-        compareAligned(first[left], second[right]);
-        left++;
-        right++;
-      } else if (
-        left < first.length &&
-        (right === second.length ||
-          matrix[(left + 1) * width + right] >= matrix[left * width + right + 1])
-      ) {
-        removed.push(first[left++]);
-      } else added.push(second[right++]);
-    }
+    flush();
+    for (let index = 0; index < suffix; index++)
+      compareAligned(first[leftEnd + index], second[rightEnd + index]);
   }
-  flush();
+
+  const anchors =
+    (first.length + 1) * (second.length + 1) > maxAlignmentCells
+      ? uniqueAnchors(firstKeys, secondKeys)
+      : [];
+  let left = 0;
+  let right = 0;
+  for (const anchor of anchors) {
+    alignGap(left, right, anchor.left, anchor.right);
+    compareAligned(first[anchor.left], second[anchor.right]);
+    left = anchor.left + 1;
+    right = anchor.right + 1;
+  }
+  alignGap(left, right, first.length, second.length);
   for (let index = 0; index < before.blocks.length - beforeEnd; index++)
     compareAligned(before.blocks[beforeEnd + index], after.blocks[afterEnd + index]);
   const rich = after.mode === "html";

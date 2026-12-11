@@ -247,12 +247,35 @@ function contrastRatio(
   const visibleForeground = quantizeSrgb(
     composite(oklchToSrgb(foreground), foreground.alpha, visibleBackground),
   );
-  const foregroundLuminance = relativeLuminance(visibleForeground);
-  const backgroundLuminance = relativeLuminance(visibleBackground);
+  return srgbContrastRatio(visibleForeground, visibleBackground);
+}
+
+function srgbContrastRatio(foreground: SrgbColor, background: SrgbColor): number {
+  const foregroundLuminance = relativeLuminance(foreground);
+  const backgroundLuminance = relativeLuminance(background);
   const lighter = Math.max(foregroundLuminance, backgroundLuminance);
   const darker = Math.min(foregroundLuminance, backgroundLuminance);
 
   return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function renderedTextContrast(
+  foreground: string,
+  background: string,
+  inverted: boolean,
+  opacity = 1,
+) {
+  const base = visibleSrgb(background, white);
+  const color = cssColorToSrgb(foreground);
+  if (!base || !color) return undefined;
+  const text = composite(color.rgb, color.alpha * opacity, base);
+  if (!inverted) return srgbContrastRatio(text, base);
+  const invert = ({ red, green, blue }: SrgbColor): SrgbColor => ({
+    red: 1 - red,
+    green: 1 - green,
+    blue: 1 - blue,
+  });
+  return srgbContrastRatio(invert(text), invert(base));
 }
 
 function prefersLightText(background: SrgbColor): boolean {

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onDestroy, untrack } from "svelte";
-    import { copyDcHtml } from "#lib/dc/clipboard.ts";
+    import { copyDcHtml, copyPlainText } from "#lib/dc/clipboard.ts";
     import type { CopiedOutput } from "#lib/editor/copied-output.ts";
     import {
         compareRoundtrip,
@@ -29,6 +29,8 @@
     let copyError = $state("");
     let recoveryHtml = $state("");
     let copying = $state(false);
+    let recoveryChannel = $state<CopiedOutput["channel"]>("preview");
+    let visibleChangeCount = $state(20);
     let recoveryBox = $state<HTMLTextAreaElement>();
     let savedPassagesOpen = $state(false);
     let recoveryQuery = $state("");
@@ -37,6 +39,7 @@
 
     let previousHtml = "";
     let previousCopiedAt = "";
+    let previousChannel: CopiedOutput["channel"] | undefined;
     let generation = 0;
     let attempt = 0;
 
@@ -103,11 +106,14 @@
     $effect(() => {
         const html = output.html;
         const copiedAt = output.copiedAt;
+        const channel = output.channel;
         untrack(() => {
-            if (html === previousHtml && copiedAt === previousCopiedAt) return;
+            if (html === previousHtml && copiedAt === previousCopiedAt && channel === previousChannel) return;
             previousHtml = html;
             previousCopiedAt = copiedAt;
+            previousChannel = channel;
             generation++;
+            recoveryChannel = channel;
             clearAll();
         });
     });
@@ -121,6 +127,7 @@
         savedPassagesOpen = false;
         recoveryQuery = "";
         recoveryCount = 20;
+        visibleChangeCount = 20;
     }
 
     function handlePaste(event: ClipboardEvent) {
@@ -179,6 +186,7 @@
         generation++;
         result = undefined;
         compareError = "";
+        visibleChangeCount = 20;
         clearFeedback();
         if (!canCompare) return;
         try {
@@ -202,9 +210,10 @@
         let fragment: { html: string; plainText: string } | undefined;
         try {
             fragment = roundtripOriginalFragment(output.html, block);
-            await copyDcHtml(fragment.html, fragment.plainText);
+            if (recoveryChannel === "source") await copyPlainText(fragment.html);
+            else await copyDcHtml(fragment.html, fragment.plainText);
             if (id !== attempt || gen !== generation) return;
-            feedback = "선택한 구간을 다시 복사했습니다.";
+            feedback = recoveryChannel === "source" ? "선택한 구간의 HTML 원문을 복사했습니다." : "선택한 구간을 다시 복사했습니다.";
         } catch (error) {
             if (id !== attempt || gen !== generation) return;
             feedback = "";
@@ -219,12 +228,17 @@
         recoveryBox?.focus();
         recoveryBox?.select();
     }
+
+    function setRecoveryChannel(channel: CopiedOutput["channel"]) {
+        recoveryChannel = channel;
+        clearFeedback();
+    }
 </script>
 
 <section class="roundtrip" aria-label="붙여넣은 결과 되돌아보기">
     <header class="rt-head">
         <h3 class="rt-title">붙여넣은 결과 비교</h3>
-        <p class="rt-note">디씨 편집기에 붙여넣은 글을 다시 복사해 가져오세요. 복사 당시의 글과 구간별로 비교합니다.</p>
+        <p class="rt-note">디씨 일반 모드에서 본문을 복사해 아래에 붙여넣으세요. HTML 모드에서 확인한 원문은 HTML 원문 칸에 붙여넣으면 돼요.</p>
     </header>
     <div class="rt-field">
         <span class="ui-label">붙여넣은 결과</span>
@@ -261,14 +275,23 @@
     {#if result}
         <section class="rt-result" aria-label="붙여넣기 비교 결과">
             <p class="rt-mode-note">{result.after.mode === "html" ? "서식 있는 내용을 가져왔습니다. 붙여넣기 뒤 직접 수정한 내용도 차이로 표시합니다." : "일반 텍스트만 가져왔습니다. 링크·목록·서식 정보는 확인할 수 없습니다."}</p>
-            {#if result.coarse}<p class="rt-mode-note">내용이 많아 문단을 통째로 견줬습니다. 줄이 정확히 맞지 않을 수 있으니 각 구간을 스크롤해 끝까지 확인하세요.</p>{/if}
+            {#if result.coarse}<p class="rt-mode-note">정확히 대응하는 문단을 찾기 어려운 일부 긴 구간은 묶어서 표시했어요.</p>{/if}
             {#if result.changes.every((change) => change.kind === "format")}<p class="rt-same" role="status">텍스트 차이가 없습니다.</p>{/if}
             <div class="rt-badges">
                 <span class="rt-badge" class:is-changed={result.linksChanged === true} class:is-unknown={result.linksChanged === null}>링크 {flagText(result.linksChanged)}</span>
                 <span class="rt-badge" class:is-changed={result.listsChanged === true} class:is-unknown={result.listsChanged === null}>목록 {flagText(result.listsChanged)}</span>
                 <span class="rt-badge" class:is-changed={result.stylesChanged === true} class:is-unknown={result.stylesChanged === null}>인라인 스타일 {flagText(result.stylesChanged)}</span>
             </div>
-            {#each result.changes as change, ci (ci)}
+            {#if result.changes.some((change) => change.before.length) || result.linksChanged || result.listsChanged || result.stylesChanged}
+                <div class="rt-field">
+                    <div class="ui-segmented" role="group" aria-label="구간 복구 방식">
+                        <button type="button" class:is-active={recoveryChannel === "preview"} aria-pressed={recoveryChannel === "preview"} disabled={copying} onclick={() => setRecoveryChannel("preview")}>일반 붙여넣기</button>
+                        <button type="button" class:is-active={recoveryChannel === "source"} aria-pressed={recoveryChannel === "source"} disabled={copying} onclick={() => setRecoveryChannel("source")}>HTML 원문</button>
+                    </div>
+                    <p class="ui-hint">{recoveryChannel === "source" ? "복사한 구간을 디씨 HTML 모드에서 교체할 위치에 붙여넣으세요." : "복사한 구간을 디씨 일반 모드에서 교체할 위치에 붙여넣으세요."}</p>
+                </div>
+            {/if}
+            {#each result.changes.slice(0, visibleChangeCount) as change, ci (ci)}
                 <article class="rt-change">
                     <div class="rt-change-head">
                         <h4 class="rt-change-title">{kindLabels[change.kind]}</h4>
@@ -300,6 +323,9 @@
                     </div>
                 </article>
             {/each}
+            {#if result.changes.length > visibleChangeCount}
+                <button class="ui-btn ui-btn--outline" type="button" onclick={() => visibleChangeCount += 20}>변경 구간 더 보기 · {result.changes.length - visibleChangeCount}개 남음</button>
+            {/if}
             {#if result.linksChanged}
                 <section class="rt-flag" aria-label="링크 변화">
                     <h4 class="rt-flag-title">링크</h4>
