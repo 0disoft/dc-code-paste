@@ -32,9 +32,20 @@ const document = { type: "doc", content: [{ type: "paragraph" }] };
 const file = (content: string) => ({ size: Buffer.byteLength(content), text: async () => content });
 
 it("round-trips a workspace bundle with private working text, recovery records and presets", async () => {
-  const snapshot = createDraftSnapshot(document, preferences, "\t아직 적용하지 않은 원고\n");
+  const snapshot = createDraftSnapshot(
+    document,
+    preferences,
+    "\t아직 적용하지 않은 원고\n",
+    "# 별도로 보관한 AI 후보",
+  );
   const recovery = {
-    ...createDraftHistorySnapshot(document, preferences, "충돌 원고"),
+    ...createDraftHistorySnapshot(
+      document,
+      preferences,
+      "충돌 원고",
+      "manual",
+      "충돌 당시 AI 후보",
+    ),
     recovery: true as const,
     kind: "manual" as const,
   };

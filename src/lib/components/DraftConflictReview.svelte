@@ -145,6 +145,13 @@
                 <div><h4>내 편집본</h4><pre>{review.local.markdownDraft || "미적용 원고 없음"}</pre></div>
                 <div><h4>다른 탭 저장본</h4><pre>{review.other.markdownDraft || "미적용 원고 없음"}</pre></div>
             </div>
+            {#if review.local.aiCandidate || review.other.aiCandidate}
+                <h3>AI 원고 후보</h3>
+                <div class="sides">
+                    <div><h4>내 편집본</h4><pre>{review.local.aiCandidate || "후보 없음"}</pre></div>
+                    <div><h4>다른 탭 저장본</h4><pre>{review.other.aiCandidate || "후보 없음"}</pre></div>
+                </div>
+            {/if}
         </section>
         {:else}
             <p class="ui-hint" role="status">다른 탭의 글을 읽을 수 없습니다. 내 편집본을 새 초안으로 저장할 수 있습니다.</p>

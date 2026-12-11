@@ -87,6 +87,7 @@ export function createDraftHistoryController(options: DraftHistoryOptions) {
       value.preferences,
       value.markdownDraft,
       automatic ? "automatic" : "manual",
+      value.aiCandidate,
     );
     try {
       const response = await repository.appendHistory(id, snapshot);

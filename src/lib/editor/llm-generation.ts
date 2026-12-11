@@ -1,29 +1,4 @@
-export type LlmProviderId =
-  | "openai"
-  | "anthropic"
-  | "gemini"
-  | "openrouter"
-  | "opencode-go"
-  | "umans"
-  | "deepseek"
-  | "mistral"
-  | "groq"
-  | "cerebras"
-  | "xai"
-  | "perplexity";
-
-export type LlmProviderDefinition = {
-  id: LlmProviderId;
-  label: string;
-  models: string[];
-  apiKeyPlaceholder: string;
-  requiresApiKey?: boolean;
-  supportsBrowserGeneration?: boolean;
-  browserGenerationBlockedReason?: string;
-};
-
 export type LlmRequestInput = {
-  provider: LlmProviderId;
   apiKey: string;
   model: string;
   openRouterMaxTokenField?: ChatMaxTokenField;
@@ -71,38 +46,6 @@ type LlmFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Respon
 
 type ChatMaxTokenField = "max_tokens" | "max_completion_tokens";
 
-type OpenAiCompatibleChatOptions = {
-  endpoint: string;
-  maxTokenField?: ChatMaxTokenField;
-  extraHeaders?: Record<string, string>;
-  extraBody?: Record<string, unknown>;
-};
-
-export const openCodeGoModelIds = [
-  "glm-5.4",
-  "glm-5.3-flash",
-  "gpt-6-luna",
-  "claude-haiku-5-5",
-  "grok-4.7",
-  "kimi-k3.1-pro",
-  "deepseek-v4.1-flash",
-  "deepseek-v4-pro",
-  "mimo-v2.6-pro",
-  "mimo-v2.6-flash",
-  "minimax-m4",
-  "minimax-m3.1-flash",
-  "qwen4-max",
-  "qwen3.8-flash",
-];
-
-export const umansModelIds = [
-  "umans/umans-coder",
-  "umans/umans-flash",
-  "umans/umans-deepseek-v4.1-flash",
-  "umans/umans-kimi-k3.1-pro",
-  "umans/umans-glm-5.3",
-];
-
 const openRouterModelsWithCompletionLimit = [
   "openai/gpt-6.2-sol",
   "openai/gpt-6.2-astra",
@@ -110,121 +53,12 @@ const openRouterModelsWithCompletionLimit = [
   "anthropic/claude-opus-5.5",
 ];
 
-export const llmProviders: LlmProviderDefinition[] = [
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    models: [
-      ...openRouterModelsWithCompletionLimit,
-      "google/gemini-4-neon",
-      "google/gemini-4-hydrogen",
-      "deepseek/deepseek-v4.1-flash",
-    ],
-    apiKeyPlaceholder: "sk-or-v1-...",
-  },
-  {
-    id: "opencode-go",
-    label: "OpenCode Go",
-    models: openCodeGoModelIds,
-    apiKeyPlaceholder: "opencode_go...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "서버 프록시 필요",
-  },
-  {
-    id: "umans",
-    label: "Umans",
-    models: umansModelIds,
-    apiKeyPlaceholder: "선택 사항",
-    requiresApiKey: false,
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "서버 프록시 필요",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    models: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
-    apiKeyPlaceholder: "sk-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "anthropic",
-    label: "Claude",
-    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
-    apiKeyPlaceholder: "sk-ant-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "gemini",
-    label: "Gemini",
-    models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
-    apiKeyPlaceholder: "AIza...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    models: ["deepseek-flash", "deepseek-v4-pro"],
-    apiKeyPlaceholder: "sk-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    models: ["mistral-large-4-0", "mistral-small-latest"],
-    apiKeyPlaceholder: "...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "groq",
-    label: "Groq",
-    models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
-    apiKeyPlaceholder: "gsk_...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "cerebras",
-    label: "Cerebras",
-    models: ["gpt-oss-120b", "qwen-3.8-27b"],
-    apiKeyPlaceholder: "csk-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "xai",
-    label: "xAI",
-    models: ["grok-4.7", "grok-4.6"],
-    apiKeyPlaceholder: "xai-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
-  {
-    id: "perplexity",
-    label: "Perplexity",
-    models: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5-5", "google/gemini-4-hydrogen"],
-    apiKeyPlaceholder: "pplx-...",
-    supportsBrowserGeneration: false,
-    browserGenerationBlockedReason: "OpenRouter 또는 프록시 필요",
-  },
+export const fallbackOpenRouterModelIds = [
+  ...openRouterModelsWithCompletionLimit,
+  "google/gemini-4-neon",
+  "google/gemini-4-hydrogen",
+  "deepseek/deepseek-v4.1-flash",
 ];
-
-export const defaultLlmProviderId: LlmProviderId = "openrouter";
-
-export function defaultModelForProvider(providerId: LlmProviderId) {
-  return (
-    llmProviders.find((provider) => provider.id === providerId)?.models[0] ??
-    llmProviders[0].models[0]
-  );
-}
-
-export function providerDefinition(providerId: LlmProviderId) {
-  return llmProviders.find((provider) => provider.id === providerId) ?? llmProviders[0];
-}
 
 export function normalizeGeneratedMarkdown(value: string) {
   const trimmed = value.trim();
@@ -276,23 +110,8 @@ export async function requestLlmMarkdown(
   const apiKey = input.apiKey.trim();
   const model = input.model.trim();
   const userPrompt = input.userPrompt.trim();
-  const provider = providerDefinition(input.provider);
-  const requiresApiKey = provider.requiresApiKey !== false;
-
-  if (provider.supportsBrowserGeneration === false) {
-    throw new Error(
-      `${provider.label} 직접 호출은 이 정적 페이지에서 지원하지 않습니다. ${
-        provider.browserGenerationBlockedReason ?? "서버 프록시가 필요합니다."
-      }`,
-    );
-  }
-
-  if ((requiresApiKey && !apiKey) || !model || !userPrompt) {
-    throw new Error(
-      requiresApiKey
-        ? "API 키, 모델, 요청을 모두 입력해야 합니다."
-        : "모델과 요청을 모두 입력해야 합니다.",
-    );
+  if (!apiKey || !model || !userPrompt) {
+    throw new Error("API 키, 모델, 요청을 모두 입력해야 합니다.");
   }
 
   if (userPrompt.length > maxLlmPromptChars) {
@@ -301,34 +120,8 @@ export async function requestLlmMarkdown(
 
   const messages = buildLlmAuthoringMessages(input.authoringPrompt, userPrompt);
 
-  const raw =
-    input.provider === "anthropic"
-      ? await requestAnthropic(input, messages, fetcher)
-      : input.provider === "gemini"
-        ? await requestGemini(input, messages, fetcher)
-        : input.provider === "openai"
-          ? await requestOpenAi(input, messages, fetcher)
-          : input.provider === "perplexity"
-            ? await requestOpenAiCompatibleResponses(
-                input,
-                messages,
-                fetcher,
-                "https://api.perplexity.ai/v1/responses",
-              )
-            : input.provider === "umans"
-              ? await requestUmans(input, messages, fetcher)
-              : input.provider === "openrouter"
-                ? await requestOpenRouter(input, messages, fetcher)
-                : await requestOpenAiCompatibleChat(input, messages, fetcher);
-
-  const result: LlmMarkdownResult =
-    typeof raw === "string"
-      ? {
-          markdown: normalizeGeneratedMarkdown(raw),
-          completionState: "complete",
-          finishReason: "stop",
-        }
-      : { ...raw, markdown: normalizeGeneratedMarkdown(raw.markdown) };
+  const raw = await requestOpenRouter(input, messages, fetcher);
+  const result = { ...raw, markdown: normalizeGeneratedMarkdown(raw.markdown) };
 
   if (!result.markdown) {
     throw new Error(
@@ -466,198 +259,6 @@ async function requestOpenRouter(
   return extractOpenRouterCompletion(payload);
 }
 
-async function requestOpenAi(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  return requestOpenAiCompatibleResponses(
-    input,
-    messages,
-    fetcher,
-    "https://api.openai.com/v1/responses",
-  );
-}
-
-async function requestUmans(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  return requestOpenAiCompatibleResponses(
-    input,
-    messages,
-    fetcher,
-    "http://127.0.0.1:8789/v1/responses",
-  );
-}
-
-async function requestOpenAiCompatibleResponses(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-  endpoint: string,
-) {
-  const response = await fetcher(endpoint, {
-    method: "POST",
-    signal: input.signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...authorizationHeader(input.apiKey),
-    },
-    body: JSON.stringify({
-      model: input.model.trim(),
-      ...(input.provider === "openai"
-        ? {
-            input: [
-              { role: "developer", content: messages.system },
-              { role: "user", content: messages.user },
-            ],
-          }
-        : { instructions: messages.system, input: messages.user }),
-    }),
-  });
-
-  const payload = await readJsonResponse(response);
-  return extractOpenAiResponseText(payload);
-}
-
-function authorizationHeader(apiKey: string): Record<string, string> {
-  const trimmedKey = apiKey.trim();
-
-  return trimmedKey ? { Authorization: `Bearer ${trimmedKey}` } : {};
-}
-
-function openAiCompatibleChatOptions(provider: LlmProviderId): OpenAiCompatibleChatOptions {
-  switch (provider) {
-    case "deepseek":
-      return {
-        endpoint: "https://api.deepseek.com/chat/completions",
-        maxTokenField: "max_tokens",
-      };
-    case "mistral":
-      return {
-        endpoint: "https://api.mistral.ai/v1/chat/completions",
-        maxTokenField: "max_tokens",
-      };
-    case "groq":
-      return {
-        endpoint: "https://api.groq.com/openai/v1/chat/completions",
-        maxTokenField: "max_tokens",
-      };
-    case "cerebras":
-      return {
-        endpoint: "https://api.cerebras.ai/v1/chat/completions",
-        maxTokenField: "max_completion_tokens",
-      };
-    case "xai":
-      return {
-        endpoint: "https://api.x.ai/v1/chat/completions",
-        maxTokenField: "max_tokens",
-      };
-    case "opencode-go":
-      return {
-        endpoint: "https://opencode.ai/inference/go/openai/v1/chat/completions",
-        maxTokenField: "max_tokens",
-      };
-    default:
-      throw new Error("지원하지 않는 LLM 제공자입니다.");
-  }
-}
-
-async function requestOpenAiCompatibleChat(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  const options = openAiCompatibleChatOptions(input.provider);
-  const body: Record<string, unknown> = {
-    model: input.model.trim(),
-    stream: false,
-    messages: [
-      { role: "system", content: messages.system },
-      { role: "user", content: messages.user },
-    ],
-    ...options.extraBody,
-  };
-
-  if (options.maxTokenField) {
-    body[options.maxTokenField] = 4500;
-  }
-
-  const response = await fetcher(options.endpoint, {
-    method: "POST",
-    signal: input.signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${input.apiKey.trim()}`,
-      ...options.extraHeaders,
-    },
-    body: JSON.stringify(body),
-  });
-
-  const payload = await readJsonResponse(response);
-  return extractOpenAiCompatibleText(payload);
-}
-
-async function requestAnthropic(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  const response = await fetcher("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    signal: input.signal,
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": input.apiKey.trim(),
-      "anthropic-version": "2023-06-01",
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    body: JSON.stringify({
-      model: input.model.trim(),
-      max_tokens: 4500,
-      system: messages.system,
-      messages: [{ role: "user", content: messages.user }],
-    }),
-  });
-
-  const payload = await readJsonResponse(response);
-  return extractAnthropicText(payload);
-}
-
-async function requestGemini(
-  input: LlmRequestInput,
-  messages: ReturnType<typeof buildLlmAuthoringMessages>,
-  fetcher: LlmFetch,
-) {
-  const model = input.model.trim().replace(/^models\//, "");
-  const response = await fetcher(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model,
-    )}:generateContent?key=${encodeURIComponent(input.apiKey.trim())}`,
-    {
-      method: "POST",
-      signal: input.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: messages.system }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: messages.user }],
-          },
-        ],
-      }),
-    },
-  );
-
-  const payload = await readJsonResponse(response);
-  return extractGeminiText(payload);
-}
-
 async function readJsonResponse(response: Response, maxChars = maxLlmResponseChars) {
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
@@ -763,85 +364,6 @@ function extractOpenRouterCompletion(payload: unknown): LlmMarkdownResult {
         }
       : {}),
   };
-}
-
-function extractOpenAiResponseText(payload: unknown) {
-  if (!isRecord(payload)) {
-    throw new Error("OpenAI 응답 형식을 읽을 수 없습니다.");
-  }
-
-  if (typeof payload.output_text === "string") {
-    return payload.output_text;
-  }
-
-  if (!Array.isArray(payload.output)) {
-    throw new Error("OpenAI 응답 본문이 비어 있습니다.");
-  }
-
-  const text = payload.output
-    .flatMap((item) => (isRecord(item) && Array.isArray(item.content) ? item.content : []))
-    .map((part) => {
-      if (!isRecord(part)) {
-        return "";
-      }
-
-      if (typeof part.text === "string") {
-        return part.text;
-      }
-
-      if (typeof part.output_text === "string") {
-        return part.output_text;
-      }
-
-      return "";
-    })
-    .join("");
-
-  if (!text) {
-    throw new Error("OpenAI 응답 본문이 비어 있습니다.");
-  }
-
-  return text;
-}
-
-function extractAnthropicText(payload: unknown) {
-  if (!isRecord(payload) || !Array.isArray(payload.content)) {
-    throw new Error("Claude 응답 형식을 읽을 수 없습니다.");
-  }
-
-  const text = payload.content
-    .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
-    .join("");
-
-  if (!text) {
-    throw new Error("Claude 응답 본문이 비어 있습니다.");
-  }
-
-  return text;
-}
-
-function extractGeminiText(payload: unknown) {
-  if (!isRecord(payload) || !Array.isArray(payload.candidates)) {
-    throw new Error("Gemini 응답 형식을 읽을 수 없습니다.");
-  }
-
-  const firstCandidate = payload.candidates[0];
-  const content = isRecord(firstCandidate) ? firstCandidate.content : undefined;
-  const parts = isRecord(content) ? content.parts : undefined;
-
-  if (!Array.isArray(parts)) {
-    throw new Error("Gemini 응답 본문이 비어 있습니다.");
-  }
-
-  const text = parts
-    .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
-    .join("");
-
-  if (!text) {
-    throw new Error("Gemini 응답 본문이 비어 있습니다.");
-  }
-
-  return text;
 }
 
 function extractOpenRouterModels(

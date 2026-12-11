@@ -8,9 +8,10 @@ export function createDraftFile(
   document: JSONContent,
   preferences: DraftPreferences,
   markdownDraft = "",
+  aiCandidate = "",
 ) {
   const content = JSON.stringify(
-    createDraftSnapshot(document, preferences, markdownDraft),
+    createDraftSnapshot(document, preferences, markdownDraft, aiCandidate),
     null,
     2,
   );

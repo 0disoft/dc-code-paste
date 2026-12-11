@@ -10,6 +10,7 @@
     import StoragePanel from "#lib/components/StoragePanel.svelte";
     import MarkdownPanel from "#lib/components/MarkdownPanel.svelte";
     import LLMPanel from "#lib/components/LLMPanel.svelte";
+    import AiCandidateReview from "#lib/components/AiCandidateReview.svelte";
     import TopBar from "#lib/components/TopBar.svelte";
     import BlockSidebar from "#lib/components/BlockSidebar.svelte";
     import InspectorPanel from "#lib/components/InspectorPanel.svelte";
@@ -443,7 +444,7 @@
 
     function handleMarkdownEscape(event: KeyboardEvent) {
         if (event.key !== "Escape" || isComposingKeyEvent(event) || !workspace.isMarkdownPanelOpen) return;
-        if (!(event.target instanceof Element) || !event.target.closest("#markdown-panel, [data-markdown-trigger]")) return;
+        if (!(event.target instanceof Element) || !event.target.closest("#markdown-panel, #ai-candidate-review, [data-markdown-trigger]")) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         void closeMarkdown();
@@ -610,12 +611,16 @@
                             onChangeApiKey={workspace.refreshOpenRouterModels}
                             onInputPrompt={workspace.markLlmInputChanged}
                             onGenerate={workspace.generateMarkdownWithLlm}
+                            onStop={workspace.stopLlmGeneration}
                             onClose={workspace.closeLlmPanel}
                         />
                     {/if}
 
                     {#if workspace.isMarkdownPanelOpen}
                         <MarkdownPanel onclose={closeMarkdown} onapplied={afterMarkdownApplied} />
+                    {/if}
+                    {#if (workspace.isLlmPanelOpen || workspace.isMarkdownPanelOpen) && workspace.aiCandidate}
+                        <AiCandidateReview />
                     {/if}
                 </div>
             {/if}

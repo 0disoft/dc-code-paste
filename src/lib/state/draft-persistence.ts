@@ -7,7 +7,10 @@ import type { DraftRecord, DraftRepository } from "#lib/editor/draft-repository.
 import type { PendingDraftExit } from "#lib/editor/draft-exit.ts";
 
 export type DraftSaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
-export type DraftData = Pick<DraftSnapshot, "document" | "preferences" | "markdownDraft">;
+export type DraftData = Pick<
+  DraftSnapshot,
+  "document" | "preferences" | "markdownDraft" | "aiCandidate"
+>;
 export type DraftConflictToken = { id: string; revision: number; localFingerprint: string };
 export type DraftConflictReview = {
   token: DraftConflictToken;
@@ -28,8 +31,18 @@ type DraftPersistenceOptions = {
   onSaved: () => void;
 };
 
-export function draftFingerprint({ document, preferences, markdownDraft = "" }: DraftData) {
-  return JSON.stringify({ document, preferences, markdownDraft });
+export function draftFingerprint({
+  document,
+  preferences,
+  markdownDraft = "",
+  aiCandidate = "",
+}: DraftData) {
+  return JSON.stringify({
+    document,
+    preferences,
+    markdownDraft,
+    ...(aiCandidate ? { aiCandidate } : {}),
+  });
 }
 
 export function createDraftPersistenceController(options: DraftPersistenceOptions) {
@@ -106,7 +119,12 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
         if (forGeneration === generation) publish("saved");
         return true;
       }
-      const snapshot = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
+      const snapshot = createDraftSnapshot(
+        data.document,
+        data.preferences,
+        data.markdownDraft,
+        data.aiCandidate,
+      );
       const isConflict = state === "conflict" || remoteChanged;
       if (!isConflict) publish("saving");
 
@@ -196,7 +214,12 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
       id: current.entry.id,
       revision: current.entry.revision,
       recoveryId,
-      snapshot: createDraftSnapshot(data.document, data.preferences, data.markdownDraft),
+      snapshot: createDraftSnapshot(
+        data.document,
+        data.preferences,
+        data.markdownDraft,
+        data.aiCandidate,
+      ),
     };
   }
 

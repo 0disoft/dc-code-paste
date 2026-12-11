@@ -33,7 +33,7 @@
         error = "";
         const snapshot = untrack(() => ({
             document: workspace.documentJson,
-            hasMarkdownInput: Boolean(workspace.markdownDraft.trim()),
+            hasMarkdownInput: Boolean(workspace.markdownDraft.trim() || workspace.aiCandidate),
         }));
         let active = true;
         void import("#lib/dc/export-markdown.ts").then(({ exportDocumentToMarkdown }) => {

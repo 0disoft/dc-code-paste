@@ -206,8 +206,7 @@ import { normalizeEditableLinkHref } from "#lib/editor/link.ts";
 import { llmAuthoringPrompt } from "#lib/editor/llm-authoring-prompt.ts";
 
 import {
-  defaultLlmProviderId,
-  providerDefinition,
+  fallbackOpenRouterModelIds,
   type OpenRouterModelOption,
 } from "#lib/editor/llm-generation.ts";
 
@@ -459,6 +458,9 @@ export function createWorkspaceState() {
   let isMarkdownPanelOpen = $state(false);
 
   let markdownDraft = $state("");
+  let aiCandidate = $state("");
+  let aiCandidateBusy = $state(false);
+  let aiCandidateError = $state("");
 
   let markdownImportError = $state("");
   type MarkdownReview = {
@@ -473,8 +475,7 @@ export function createWorkspaceState() {
 
   let isLlmPanelOpen = $state(false);
 
-  const openRouterProvider = providerDefinition(defaultLlmProviderId);
-  const fallbackLlmModels = openRouterProvider.models.map((id) => ({ id, name: id }));
+  const fallbackLlmModels = fallbackOpenRouterModelIds.map((id) => ({ id, name: id }));
 
   let llmApiKey = $state("");
 
@@ -591,6 +592,11 @@ export function createWorkspaceState() {
   const llmRequest = createLlmRequestController({
     getDraft: () => markdownDraft,
     applyResult(result) {
+      if (markdownDraft) {
+        aiCandidate = result.markdown;
+        aiCandidateError = "";
+        return;
+      }
       markdownDraft = result.markdown;
       resetMarkdownImportState();
       isMarkdownPanelOpen = true;
@@ -609,6 +615,7 @@ export function createWorkspaceState() {
     },
   });
   const llmModels = createLlmModelController({
+    getPublicStorage: draftStorage,
     getApiKey: () => llmApiKey,
     getTopWeeklyOnly: () => isOpenRouterTopWeeklyOnly,
     setModels(value) {
@@ -786,16 +793,25 @@ export function createWorkspaceState() {
       : llmGenerationState === "stale"
         ? "이전 요청 응답 대기"
         : llmGenerationState === "ready"
-          ? "Markdown에 넣음"
+          ? aiCandidate
+            ? "AI 원고를 후보에 보관함"
+            : "Markdown에 넣음"
           : llmGenerationState === "incomplete"
             ? llmGenerationError
             : llmGenerationState === "error"
               ? llmGenerationError || "요청 실패"
-              : "대기",
+              : llmGenerationState === "cancelled"
+                ? "생성을 중단했습니다."
+                : "대기",
   );
 
   const isLlmGenerateDisabled = $derived(
-    llmGenerationInFlight || !llmApiKey.trim() || !llmModel.trim() || !llmUserPrompt.trim(),
+    llmGenerationInFlight ||
+      Boolean(aiCandidate) ||
+      draftSwitching ||
+      !llmApiKey.trim() ||
+      !llmModel.trim() ||
+      !llmUserPrompt.trim(),
   );
 
   const openRouterModelStateLabel = $derived(
@@ -830,7 +846,12 @@ export function createWorkspaceState() {
 
   function exportDraftFile() {
     try {
-      const file = createDraftFile(documentJson, currentDraftPreferences(), markdownDraft);
+      const file = createDraftFile(
+        documentJson,
+        currentDraftPreferences(),
+        markdownDraft,
+        aiCandidate,
+      );
       downloadTextFile(file.filename, file.content, "application/json");
       return { error: false, message: "초안 파일 저장을 시작했습니다." };
     } catch (error) {
@@ -982,6 +1003,7 @@ export function createWorkspaceState() {
       if (isCancelled()) return cancelled;
       replaceEditorDocument(snapshot.document, snapshot.preferences);
       markdownDraft = snapshot.markdownDraft ?? "";
+      aiCandidate = snapshot.aiCandidate ?? "";
       resetMarkdownImportState();
       cancelLlmGeneration();
       isLinkPanelOpen = false;
@@ -1024,7 +1046,12 @@ export function createWorkspaceState() {
   }
 
   function currentDraftData() {
-    return { document: documentJson, preferences: currentDraftPreferences(), markdownDraft };
+    return {
+      document: documentJson,
+      preferences: currentDraftPreferences(),
+      markdownDraft,
+      aiCandidate,
+    };
   }
 
   type DraftSignal = { id: string; kind: "draft" | "history" | "copy" };
@@ -1128,6 +1155,8 @@ export function createWorkspaceState() {
     activeDraftId = view.entry.id;
     applyDraftPreferences(source.preferences);
     markdownDraft = source.markdownDraft ?? "";
+    aiCandidate = source.aiCandidate ?? "";
+    aiCandidateError = "";
     invalidDraftRaw = view.invalidLegacy ?? "";
     invalidDraftBackupKey = view.invalidLegacy ? "indexeddb" : "";
     invalidDraftDownloaded = false;
@@ -1157,6 +1186,7 @@ export function createWorkspaceState() {
     const id = activeDraftId;
     if (!repository || !current || !id || draftSwitching) return false;
     draftSwitching = true;
+    cancelLlmGeneration();
     storageLoadError = "";
     current.setEditable(false, false);
     const fingerprint = currentDraftHistoryFingerprint();
@@ -1552,9 +1582,7 @@ export function createWorkspaceState() {
       isMarkdownPanelOpen = false;
       isStoragePanelOpen = false;
       resetMarkdownImportState();
-      if (openRouterModelState === "idle") {
-        void refreshOpenRouterModels();
-      }
+      void llmModels.refresh(false);
     } else {
       cancelLlmGeneration();
       llmModels.cancel();
@@ -1594,6 +1622,7 @@ export function createWorkspaceState() {
 
   function openLlmModelAutocomplete() {
     llmModels.openAutocomplete();
+    if (!llmApiKey.trim() && openRouterModelState === "loaded") void llmModels.refresh(false);
   }
 
   function closeLlmModelAutocompleteSoon() {
@@ -1610,7 +1639,7 @@ export function createWorkspaceState() {
 
   function setOpenRouterTopWeeklyOnly(value: boolean) {
     isOpenRouterTopWeeklyOnly = value;
-    void refreshOpenRouterModels();
+    void llmModels.refresh(false);
   }
 
   function beginPresetRename(preset: PresetSnapshot, event: MouseEvent) {
@@ -1662,6 +1691,7 @@ export function createWorkspaceState() {
     }
     replaceEditorDocument(snapshot.document, snapshot.preferences);
     markdownDraft = snapshot.markdownDraft ?? "";
+    aiCandidate = snapshot.aiCandidate ?? "";
     resetMarkdownImportState();
     cancelLlmGeneration();
     draftHistoryController.markBaseline();
@@ -1709,6 +1739,64 @@ export function createWorkspaceState() {
     }
   }
 
+  async function reviewAiCandidate(target: "replace" | "new") {
+    const candidate = aiCandidate;
+    const draft = activeDraftId;
+    if (!candidate || aiCandidateBusy || markdownApplying || draftSwitching) return;
+    aiCandidateBusy = true;
+    aiCandidateError = "";
+    try {
+      if (target === "new") {
+        const opened = await changeOpenDraft(async (repository) => {
+          const view = await repository.create({
+            ...createEmptyDraftSnapshot(),
+            markdownDraft: candidate,
+          });
+          announceDraftChange(view.entry.id, "draft");
+          return view;
+        });
+        if (!opened) {
+          aiCandidateError = storageLoadError || "새 초안을 열지 못했습니다.";
+          return;
+        }
+      } else {
+        const original = markdownDraft;
+        if (original) {
+          const checkpointed = await checkpointCurrentDraftBeforeReplacement();
+          if (
+            draft !== activeDraftId ||
+            candidate !== aiCandidate ||
+            !(isLlmPanelOpen || isMarkdownPanelOpen)
+          )
+            return;
+          if (!checkpointed || original !== markdownDraft) {
+            aiCandidateError = "기존 원고를 기록에 보관하지 못했습니다. 다시 시도해 주세요.";
+            return;
+          }
+        }
+        markdownDraft = candidate;
+        aiCandidate = "";
+      }
+      cancelLlmGeneration();
+      llmModels.cancel();
+      isLlmPanelOpen = isStoragePanelOpen = false;
+      isMarkdownPanelOpen = true;
+      prepareMarkdownReview();
+      await tick();
+      document
+        .querySelector<HTMLTextAreaElement>("#markdown-panel textarea")
+        ?.focus({ preventScroll: true });
+    } finally {
+      aiCandidateBusy = false;
+    }
+  }
+
+  function discardAiCandidate() {
+    if (aiCandidateBusy || markdownApplying || draftSwitching) return;
+    aiCandidate = aiCandidateError = "";
+    cancelLlmGeneration();
+  }
+
   async function applyMarkdownReview(mode: MarkdownApplyMode) {
     const current = editor;
     const review = markdownReview;
@@ -1718,6 +1806,7 @@ export function createWorkspaceState() {
       !review ||
       !parsed ||
       review.source !== markdownDraft ||
+      aiCandidateBusy ||
       markdownApplying ||
       draftSwitching
     )
@@ -1916,10 +2005,12 @@ export function createWorkspaceState() {
     const preferences = currentDraftPreferences();
     // The Markdown draft changes even while its panel is closed.
     const markdown = markdownDraft;
+    const candidate = aiCandidate;
     draftPersistence.schedule(() => ({
       document: document.toJSON(),
       preferences,
       markdownDraft: markdown,
+      aiCandidate: candidate,
     }));
   }
 
@@ -1940,7 +2031,12 @@ export function createWorkspaceState() {
       draftRepository?.close();
       draftRepository = repository;
       const data = currentDraftData();
-      const saved = createDraftSnapshot(data.document, data.preferences, data.markdownDraft);
+      const saved = createDraftSnapshot(
+        data.document,
+        data.preferences,
+        data.markdownDraft,
+        data.aiCandidate,
+      );
       const stored = await repository.initialize(saved, (snapshot) => {
         try {
           current.schema.nodeFromJSON(snapshot.document).check();
@@ -1955,6 +2051,7 @@ export function createWorkspaceState() {
         latest.document,
         latest.preferences,
         latest.markdownDraft,
+        latest.aiCandidate,
       );
       const newDraft = draftFingerprint(latest) !== draftFingerprint(stored.snapshot);
       const view = newDraft ? await repository.create(latestSnapshot) : stored;
@@ -2040,9 +2137,9 @@ export function createWorkspaceState() {
       if (action === "split") {
         const opened = await changeOpenDraft(async (target) => {
           if (!isCurrentConflict(review)) return;
-          const { document, preferences, markdownDraft } = currentDraftData();
+          const { document, preferences, markdownDraft, aiCandidate } = currentDraftData();
           const view = await target.create(
-            createDraftSnapshot(document, preferences, markdownDraft),
+            createDraftSnapshot(document, preferences, markdownDraft, aiCandidate),
             review,
           );
           announceDraftChange(view.entry.id, "draft");
@@ -2067,6 +2164,7 @@ export function createWorkspaceState() {
       draftPersistence.accept(remote);
       replaceEditorDocument(remote.snapshot.document, remote.snapshot.preferences);
       markdownDraft = remote.snapshot.markdownDraft ?? "";
+      aiCandidate = remote.snapshot.aiCandidate ?? "";
       resetMarkdownImportState();
       cancelLlmGeneration();
       return "";
@@ -3500,7 +3598,6 @@ export function createWorkspaceState() {
   async function generateMarkdownWithLlm() {
     if (isLlmGenerateDisabled) return;
     await llmRequest.generate({
-      provider: defaultLlmProviderId,
       apiKey: llmApiKey,
       model: llmModel,
       openRouterMaxTokenField: openRouterModels.find((model) => model.id === llmModel.trim())
@@ -3593,6 +3690,7 @@ export function createWorkspaceState() {
         target.closest(".code-line-context-menu") ||
         target.closest(".markdown-panel") ||
         target.closest(".llm-panel") ||
+        target.closest("#ai-candidate-review") ||
         target.closest(".storage-panel")
       ) {
         return;
@@ -3690,6 +3788,7 @@ export function createWorkspaceState() {
             documentSnapshot = snapshotJson(source.document);
             applyDraftPreferences(source.preferences);
             markdownDraft = source.markdownDraft ?? "";
+            aiCandidate = source.aiCandidate ?? "";
             void refreshDraftList();
           } catch {
             if (isInactive()) return documentJson;
@@ -3704,6 +3803,7 @@ export function createWorkspaceState() {
               documentSnapshot = snapshotJson(legacy.document);
               applyDraftPreferences(legacy.preferences);
               markdownDraft = legacy.markdownDraft ?? "";
+              aiCandidate = legacy.aiCandidate ?? "";
             }
             lastCopiedOutput = readCopiedOutput(storage);
             draftSaveState = "error";
@@ -4384,6 +4484,18 @@ export function createWorkspaceState() {
     get markdownDraft() {
       return markdownDraft;
     },
+    get aiCandidate() {
+      return aiCandidate;
+    },
+    get aiCandidateBusy() {
+      return aiCandidateBusy;
+    },
+    get aiCandidateError() {
+      return aiCandidateError;
+    },
+    reviewAiCandidate,
+    discardAiCandidate,
+    stopLlmGeneration: llmRequest.stop,
     set markdownDraft(value) {
       markdownDraft = value;
     },
@@ -4418,7 +4530,9 @@ export function createWorkspaceState() {
       return llmApiKey;
     },
     set llmApiKey(value) {
+      const changed = llmApiKey.trim() !== value.trim();
       llmApiKey = value;
+      if (changed) llmModels.invalidateAuth();
     },
     get llmModel() {
       return llmModel;
@@ -4578,7 +4692,7 @@ export function createWorkspaceState() {
       return llmPromptCopyLabel;
     },
     get llmApiKeyPlaceholder() {
-      return openRouterProvider.apiKeyPlaceholder;
+      return "sk-or-v1-...";
     },
     get activeLlmModelAutocompleteOptions() {
       return activeLlmModelAutocompleteOptions;

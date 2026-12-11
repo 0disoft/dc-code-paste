@@ -58,6 +58,54 @@ type RequestModels = (
   options: OpenRouterModelRequestOptions,
 ) => Promise<OpenRouterModelOption[]>;
 
+export const openRouterPublicCatalogTtlMs = 15 * 60_000;
+type CatalogMode = "weekly" | "all";
+type CatalogEntry = { fetchedAt: number; models: OpenRouterModelOption[] };
+const publicCatalogKey = "dc-code-paste:openrouter-public-catalog:v1:";
+
+function isFresh(entry: CatalogEntry | undefined): entry is CatalogEntry {
+  return Boolean(
+    entry &&
+    entry.fetchedAt <= Date.now() &&
+    Date.now() - entry.fetchedAt < openRouterPublicCatalogTtlMs,
+  );
+}
+
+function readPublicCatalog(
+  storage: Storage | undefined,
+  mode: CatalogMode,
+): CatalogEntry | undefined {
+  try {
+    const raw = storage?.getItem(publicCatalogKey + mode);
+    if (!raw || raw.length > 2_000_000) return;
+    const entry = JSON.parse(raw) as CatalogEntry | null;
+    if (
+      !entry ||
+      !Number.isSafeInteger(entry.fetchedAt) ||
+      !isFresh(entry) ||
+      !Array.isArray(entry.models)
+    )
+      return;
+    const models: OpenRouterModelOption[] = [];
+    for (const model of entry.models) {
+      if (!model || typeof model.id !== "string" || !model.id || typeof model.name !== "string")
+        return;
+      const { id, name, contextLength, maxTokenField } = model;
+      models.push({
+        id,
+        name,
+        ...(typeof contextLength === "number" && contextLength > 0 ? { contextLength } : {}),
+        ...(maxTokenField === "max_tokens" || maxTokenField === "max_completion_tokens"
+          ? { maxTokenField }
+          : {}),
+      });
+    }
+    if (models.length) return { fetchedAt: entry.fetchedAt, models };
+  } catch {
+    // Storage can be unavailable. Network lookup still works.
+  }
+}
+
 type LlmModelOptions = {
   getApiKey: () => string;
   getTopWeeklyOnly: () => boolean;
@@ -65,6 +113,7 @@ type LlmModelOptions = {
   setState: (state: OpenRouterModelState) => void;
   setError: (error: string) => void;
   setAutocompleteOpen: (open: boolean) => void;
+  getPublicStorage?: () => Storage | undefined;
   request?: RequestModels;
 };
 
@@ -75,12 +124,34 @@ export function createLlmModelController({
   setState,
   setError,
   setAutocompleteOpen,
+  getPublicStorage = () => undefined,
   request = requestOpenRouterModels,
 }: LlmModelOptions) {
   let turn = 0;
   let disposed = false;
   let active: { controller: AbortController; timeoutId: ReturnType<typeof setTimeout> } | undefined;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
+  const publicCatalog = new Map<CatalogMode, CatalogEntry>();
+  const userCatalog = new Map<CatalogMode, CatalogEntry>();
+  let catalogKey = "";
+
+  function getPublicCatalog(mode: CatalogMode) {
+    const cached = publicCatalog.get(mode);
+    if (isFresh(cached)) return cached;
+    const stored = readPublicCatalog(getPublicStorage(), mode);
+    if (stored) publicCatalog.set(mode, stored);
+    return stored;
+  }
+
+  function savePublicCatalog(mode: CatalogMode, entry: CatalogEntry) {
+    publicCatalog.set(mode, entry);
+    try {
+      const raw = JSON.stringify(entry);
+      if (raw.length <= 2_000_000) getPublicStorage()?.setItem(publicCatalogKey + mode, raw);
+    } catch {
+      // The current tab can still reuse the public result.
+    }
+  }
 
   function isCurrent(currentTurn: number, controller: AbortController) {
     return (
@@ -128,10 +199,36 @@ export function createLlmModelController({
     if (wasLoading && !disposed) setState("idle");
   }
 
-  async function refresh() {
+  function invalidateAuth() {
+    cancel();
+    catalogKey = "";
+    userCatalog.clear();
+    if (disposed) return;
+    const cached = getPublicCatalog(getTopWeeklyOnly() ? "weekly" : "all");
+    setModels(cached?.models ?? []);
+    setState("idle");
+    setError("");
+  }
+
+  async function refresh(force = true) {
     cancel();
     if (disposed) return;
 
+    const apiKey = getApiKey().trim();
+    if (apiKey !== catalogKey) {
+      userCatalog.clear();
+      catalogKey = apiKey;
+    }
+    const mode = getTopWeeklyOnly() ? "weekly" : "all";
+    const cached = apiKey ? userCatalog.get(mode) : getPublicCatalog(mode);
+    if (!force && isFresh(cached)) {
+      setModels(cached.models);
+      setState("loaded");
+      setError("");
+      openAutocomplete();
+      return;
+    }
+    if (!apiKey && publicCatalog.has(mode) && !cached) setModels([]);
     const currentTurn = turn;
     const controller = new AbortController();
     let rejectAbort!: (reason: unknown) => void;
@@ -147,8 +244,7 @@ export function createLlmModelController({
       }, 15_000),
     };
     active = entry;
-    const apiKey = getApiKey();
-    const limit = getTopWeeklyOnly() ? openRouterTopWeeklyModelLimit : undefined;
+    const limit = mode === "weekly" ? openRouterTopWeeklyModelLimit : undefined;
     setState("loading");
     setError("");
 
@@ -162,13 +258,21 @@ export function createLlmModelController({
         ]);
       } catch (error) {
         if (!apiKey.trim() || !isCurrent(currentTurn, controller)) throw error;
-        models = await Promise.race([
-          request("", { limit, signal: controller.signal }),
-          interrupted,
-        ]);
+        const cachedPublic = force ? undefined : getPublicCatalog(mode);
+        models =
+          cachedPublic?.models ??
+          (await Promise.race([request("", { limit, signal: controller.signal }), interrupted]));
         state = "fallback";
+        if (!cachedPublic && models.length > 0 && isCurrent(currentTurn, controller)) {
+          savePublicCatalog(mode, { fetchedAt: Date.now(), models });
+        }
       }
       if (!isCurrent(currentTurn, controller)) return;
+      if (state === "loaded" && models.length > 0) {
+        const entry = { fetchedAt: Date.now(), models };
+        if (apiKey) userCatalog.set(mode, entry);
+        else savePublicCatalog(mode, entry);
+      }
       setModels(models);
       setState(models.length > 0 ? state : "error");
       setError(models.length > 0 ? "" : "사용 가능한 모델 없음");
@@ -195,13 +299,14 @@ export function createLlmModelController({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    cancel();
+    invalidateAuth();
     clearBlurTimer();
   }
 
   return {
     refresh,
     cancel,
+    invalidateAuth,
     openAutocomplete,
     closeAutocomplete,
     closeAutocompleteSoon,

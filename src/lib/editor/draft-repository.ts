@@ -103,6 +103,8 @@ function recoveryRow(id: string, snapshot: DraftSnapshot, name: string, key?: st
     snapshot.document,
     snapshot.preferences,
     snapshot.markdownDraft,
+    "manual",
+    snapshot.aiCandidate,
   );
   const recoveryId = key ?? entry.id;
   return {

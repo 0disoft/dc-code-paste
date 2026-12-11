@@ -1,6 +1,7 @@
 <script lang="ts">
     import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
     import { llmModelAutocompleteMinQueryLength } from "#lib/editor/llm-generation.ts";
+    import type { LlmGenerationState } from "#lib/state/llm-request.ts";
     import Loader2 from "@lucide/svelte/icons/loader-circle";
     import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
     import Sparkles from "@lucide/svelte/icons/sparkles";
@@ -20,7 +21,7 @@
         openRouterModelState: "idle" | "loading" | "loaded" | "fallback" | "error";
         openRouterModelStateLabel: string;
         llmApiKeyPlaceholder: string;
-        llmGenerationState: "idle" | "loading" | "stale" | "ready" | "incomplete" | "error";
+        llmGenerationState: LlmGenerationState;
         llmGenerationStateLabel: string;
         isLlmGenerateDisabled: boolean;
         onSelectModelAuthor: (value: string) => void;
@@ -35,6 +36,7 @@
         onChangeApiKey: () => void;
         onInputPrompt: () => void;
         onGenerate: () => void;
+        onStop: () => void;
         onClose: () => void;
     };
 
@@ -65,6 +67,7 @@
         onChangeApiKey,
         onInputPrompt,
         onGenerate,
+        onStop,
         onClose,
     }: Props = $props();
 
@@ -270,6 +273,9 @@
                 <span>생성하기</span>
             {/if}
         </button>
+        {#if llmGenerationState === "loading" || llmGenerationState === "stale"}
+            <button class="markdown-clear-button" type="button" onclick={onStop}>생성 중단</button>
+        {/if}
         <button
             class="markdown-clear-button"
             type="button"

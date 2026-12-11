@@ -3,15 +3,12 @@ import { reviewMarkdownImport } from "#lib/editor/markdown-import.ts";
 import {
   autocompleteLlmModelOptions,
   buildLlmAuthoringMessages,
-  defaultModelForProvider,
-  llmProviders,
+  fallbackOpenRouterModelIds,
   normalizeGeneratedMarkdown,
   openRouterMaxCompletionTokens,
-  openCodeGoModelIds,
   openRouterTopWeeklyModelLimit,
   requestLlmMarkdown,
   requestOpenRouterModels,
-  umansModelIds,
 } from "../../src/lib/editor/llm-generation";
 
 type MockFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -49,7 +46,6 @@ describe("llm-generation", () => {
     const markdown = "# 초안\n\n```fairyc\nret 1;\n```\n\n```browniec\nret 2;\n```\n\n마무리";
     const { markdown: actual } = await requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "mock",
         model: "mock",
         userPrompt: "글 작성",
@@ -80,7 +76,6 @@ describe("llm-generation", () => {
       request: (fetcher: MockFetch) =>
         requestLlmMarkdown(
           {
-            provider: "openrouter",
             apiKey: "mock",
             model: "mock",
             userPrompt: "글 작성",
@@ -136,66 +131,10 @@ describe("llm-generation", () => {
     ]);
   });
 
-  it("keeps built-in provider model suggestions current", () => {
-    expect(openCodeGoModelIds).toContain("qwen4-max");
-    expect(openCodeGoModelIds).not.toContain("minimax-m2.5");
-    expect(umansModelIds).toContain("umans/umans-kimi-k3.1-pro");
-    expect(umansModelIds).not.toContain("umans/umans-glm-5.1");
-    expect(llmProviders.find((provider) => provider.id === "umans")).toMatchObject({
-      requiresApiKey: false,
-      supportsBrowserGeneration: false,
-      browserGenerationBlockedReason: "서버 프록시 필요",
-    });
-    for (const provider of llmProviders) {
-      expect(provider.models[0]).toBe(defaultModelForProvider(provider.id));
-      expect(new Set(provider.models).size).toBe(provider.models.length);
-    }
-    expect(
-      Object.fromEntries(llmProviders.map(({ id }) => [id, defaultModelForProvider(id)])),
-    ).toEqual({
-      openrouter: "openai/gpt-6.2-sol",
-      "opencode-go": "glm-5.4",
-      umans: "umans/umans-coder",
-      openai: "gpt-6.2-sol",
-      anthropic: "claude-sonnet-5-5",
-      gemini: "gemini-4-neon",
-      deepseek: "deepseek-flash",
-      mistral: "mistral-large-4-0",
-      groq: "openai/gpt-oss-120b",
-      cerebras: "gpt-oss-120b",
-      xai: "grok-4.7",
-      perplexity: "openai/gpt-6.2-sol",
-    });
-    const models = llmProviders.flatMap((provider) => provider.models);
-    for (const removed of [
-      "openai/gpt-5.5",
-      "claude-sonnet-4-6",
-      "gemini-3.1-pro-preview",
-      "deepseek-chat",
-      "deepseek-reasoner",
-      "zai-glm-4.7",
-      "sonar-deep-research",
-    ])
-      expect(models).not.toContain(removed);
-    expect(
-      llmProviders
-        .filter((provider) =>
-          [
-            "opencode-go",
-            "umans",
-            "openai",
-            "anthropic",
-            "gemini",
-            "deepseek",
-            "mistral",
-            "groq",
-            "cerebras",
-            "xai",
-            "perplexity",
-          ].includes(provider.id),
-        )
-        .every((provider) => provider.supportsBrowserGeneration === false),
-    ).toBe(true);
+  it("offers a small fallback catalog with OpenRouter model IDs", () => {
+    expect(fallbackOpenRouterModelIds.length).toBeGreaterThan(0);
+    expect(new Set(fallbackOpenRouterModelIds).size).toBe(fallbackOpenRouterModelIds.length);
+    expect(fallbackOpenRouterModelIds.every((id) => id.includes("/"))).toBe(true);
   });
 
   it("autocompletes model IDs and names after a short query", () => {
@@ -256,7 +195,6 @@ describe("llm-generation", () => {
 
     const markdown = await requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "sk-or-v1-test",
         model: "openai/gpt-4.1-mini",
         userPrompt: "테스트 글",
@@ -300,7 +238,6 @@ describe("llm-generation", () => {
     );
     await requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "key",
         model,
         userPrompt: "요청",
@@ -324,7 +261,6 @@ describe("llm-generation", () => {
   ] as const)("preserves partial text for %s responses", async (finishReason, completionState) => {
     const result = await requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "test-key",
         model: "test/model",
         userPrompt: "글 작성",
@@ -341,7 +277,6 @@ describe("llm-generation", () => {
 
   it("rejects an empty or malformed response instead of treating it as complete", async () => {
     const input = {
-      provider: "openrouter" as const,
       apiKey: "test-key",
       model: "test/model",
       userPrompt: "글 작성",
@@ -370,7 +305,6 @@ describe("llm-generation", () => {
 
     const request = requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "sk-or-v1-test",
         model: "test/model",
         userPrompt: "글 작성",
@@ -400,7 +334,6 @@ describe("llm-generation", () => {
     await expect(
       requestLlmMarkdown(
         {
-          provider: "openrouter",
           apiKey: "sk-or-v1-test",
           model: "provider/model",
           userPrompt: "테스트 글",
@@ -425,7 +358,6 @@ describe("llm-generation", () => {
       ]) {
         const error = await requestLlmMarkdown(
           {
-            provider: "openrouter",
             apiKey: "test-key",
             model: "test/model",
             userPrompt: "글 작성",
@@ -460,7 +392,6 @@ describe("llm-generation", () => {
   it("does not turn unrecognized finish reasons into visible provider text", async () => {
     const result = await requestLlmMarkdown(
       {
-        provider: "openrouter",
         apiKey: "test-key",
         model: "test/model",
         userPrompt: "글 작성",
@@ -492,7 +423,6 @@ describe("llm-generation", () => {
     await expect(
       requestLlmMarkdown(
         {
-          provider: "openrouter",
           apiKey: "sk-or-v1-test",
           model: "provider/model",
           userPrompt: "테스트 글",
@@ -503,72 +433,19 @@ describe("llm-generation", () => {
     ).rejects.toThrow("LLM 응답이 올바른 JSON 형식이 아닙니다.");
   });
 
-  it("blocks provider-native remote calls that require OpenRouter or a proxy", async () => {
-    const fetcher = vi.fn<MockFetch>(async () =>
-      jsonResponse({
-        choices: [{ message: { content: "# 직접 호출 글" } }],
-      }),
-    );
-
+  it("requires an OpenRouter key before making a generation request", async () => {
+    const fetcher = vi.fn<typeof fetch>();
     await expect(
       requestLlmMarkdown(
         {
-          provider: "openai",
-          apiKey: "sk-test",
-          model: "gpt-5.5",
-          userPrompt: "테스트 글",
-          authoringPrompt: "가이드",
+          apiKey: " ",
+          model: "test/model",
+          userPrompt: "write",
+          authoringPrompt: "guide",
         },
         fetcher,
       ),
-    ).rejects.toThrow("OpenAI 직접 호출은 이 정적 페이지에서 지원하지 않습니다.");
-
-    await expect(
-      requestLlmMarkdown(
-        {
-          provider: "opencode-go",
-          apiKey: "opencode_go-test",
-          model: "kimi-k2.6",
-          userPrompt: "테스트 글",
-          authoringPrompt: "가이드",
-        },
-        fetcher,
-      ),
-    ).rejects.toThrow("OpenCode Go 직접 호출은 이 정적 페이지에서 지원하지 않습니다.");
-
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    "umans",
-    "anthropic",
-    "gemini",
-    "deepseek",
-    "mistral",
-    "groq",
-    "cerebras",
-    "xai",
-    "perplexity",
-  ] as const)("does not fetch for %s native calls from the static app", async (provider) => {
-    const fetcher = vi.fn<MockFetch>(async () =>
-      jsonResponse({
-        choices: [{ message: { content: "# 직접 호출 글" } }],
-      }),
-    );
-
-    await expect(
-      requestLlmMarkdown(
-        {
-          provider,
-          apiKey: "provider-test-key",
-          model: "provider-model",
-          userPrompt: "테스트 글",
-          authoringPrompt: "가이드",
-        },
-        fetcher,
-      ),
-    ).rejects.toThrow("직접 호출은 이 정적 페이지에서 지원하지 않습니다.");
-
+    ).rejects.toThrow("API 키");
     expect(fetcher).not.toHaveBeenCalled();
   });
 

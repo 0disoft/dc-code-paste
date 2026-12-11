@@ -3,7 +3,6 @@ import type { LlmMarkdownResult, LlmRequestInput } from "#lib/editor/llm-generat
 import { createLlmRequestController, type LlmGenerationState } from "#lib/state/llm-request.ts";
 
 const input = {
-  provider: "openrouter",
   apiKey: "test-key",
   model: "test-model",
   userPrompt: "test prompt",

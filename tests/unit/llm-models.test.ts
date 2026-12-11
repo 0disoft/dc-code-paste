@@ -7,6 +7,7 @@ import {
   autocompleteOpenRouterModels,
   createLlmModelController,
   listOpenRouterModelAuthors,
+  openRouterPublicCatalogTtlMs,
   type OpenRouterModelState,
 } from "#lib/state/llm-models.ts";
 
@@ -23,7 +24,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function harness(request: RequestModels) {
+function harness(request: RequestModels, storage?: Storage) {
   const setModels = vi.fn<(models: OpenRouterModelOption[]) => void>();
   const setState = vi.fn<(state: OpenRouterModelState) => void>();
   const setError = vi.fn<(error: string) => void>();
@@ -37,6 +38,7 @@ function harness(request: RequestModels) {
     setError,
     setAutocompleteOpen,
     request,
+    getPublicStorage: () => storage,
   });
   return {
     controller,
@@ -46,6 +48,24 @@ function harness(request: RequestModels) {
     setAutocompleteOpen,
     setApiKey: (value: string) => {
       apiKey = value;
+    },
+  };
+}
+
+function catalogStorage(): Storage {
+  const entries = new Map<string, string>();
+  return {
+    get length() {
+      return entries.size;
+    },
+    clear: () => entries.clear(),
+    getItem: (key) => entries.get(key) ?? null,
+    key: (index) => [...entries.keys()][index] ?? null,
+    removeItem: (key) => {
+      entries.delete(key);
+    },
+    setItem: (key, value) => {
+      entries.set(key, value);
     },
   };
 }
@@ -93,6 +113,61 @@ describe("LLM model lookup lifecycle", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it("reuses the public catalog across reloads, expires it, and allows forced refresh", async () => {
+    const storage = catalogStorage();
+    const request = vi
+      .fn<RequestModels>()
+      .mockResolvedValueOnce([{ id: "public/first", name: "First" }])
+      .mockResolvedValueOnce([{ id: "public/fresh", name: "Fresh" }])
+      .mockResolvedValueOnce([{ id: "public/forced", name: "Forced" }]);
+    await harness(request, storage).controller.refresh(false);
+    const reloaded = harness(request, storage);
+    await reloaded.controller.refresh(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(reloaded.setModels).toHaveBeenLastCalledWith([{ id: "public/first", name: "First" }]);
+    vi.advanceTimersByTime(openRouterPublicCatalogTtlMs);
+    await reloaded.controller.refresh(false);
+    expect(reloaded.setModels).toHaveBeenLastCalledWith([{ id: "public/fresh", name: "Fresh" }]);
+    await reloaded.controller.refresh();
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(reloaded.setModels).toHaveBeenLastCalledWith([{ id: "public/forced", name: "Forced" }]);
+  });
+
+  it("reuses authenticated results only within the current tab and key", async () => {
+    const storage = catalogStorage();
+    const request = vi
+      .fn<RequestModels>()
+      .mockResolvedValueOnce([{ id: "public/model", name: "Public" }])
+      .mockResolvedValueOnce([{ id: "member/old", name: "Old" }])
+      .mockResolvedValueOnce([{ id: "member/new", name: "New" }])
+      .mockResolvedValueOnce([{ id: "member/again", name: "Again" }]);
+    const current = harness(request, storage);
+    await current.controller.refresh(false);
+    current.setApiKey("first-key");
+    await current.controller.refresh(false);
+    await current.controller.refresh(false);
+    expect(request).toHaveBeenCalledTimes(2);
+
+    current.setApiKey("second-key");
+    current.controller.invalidateAuth();
+    expect(current.setModels).toHaveBeenLastCalledWith([{ id: "public/model", name: "Public" }]);
+    await current.controller.refresh(false);
+    expect(current.setModels).toHaveBeenLastCalledWith([{ id: "member/new", name: "New" }]);
+
+    const reloaded = harness(request, storage);
+    reloaded.setApiKey("second-key");
+    await reloaded.controller.refresh(false);
+    expect(reloaded.setModels).toHaveBeenLastCalledWith([{ id: "member/again", name: "Again" }]);
+    expect(request.mock.calls.map(([key]) => key)).toEqual([
+      "",
+      "first-key",
+      "second-key",
+      "second-key",
+    ]);
+    expect(storage.length).toBe(1);
+    expect(storage.getItem(storage.key(0)!)).not.toMatch(/member\/|first-key|second-key/);
   });
 
   it("aborts an older lookup and publishes only the latest result", async () => {

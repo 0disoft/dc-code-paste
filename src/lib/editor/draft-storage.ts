@@ -39,6 +39,7 @@ export type DraftSnapshot = {
   preferences: DraftPreferences;
   /** Unapplied working text; never part of the public document export. */
   markdownDraft?: string;
+  aiCandidate?: string;
 };
 
 export type DraftHistorySnapshot = DraftSnapshot & {
@@ -266,6 +267,12 @@ export function normalizeDraftSnapshot(value: unknown): DraftSnapshot | undefine
   if (value.markdownDraft !== undefined && typeof value.markdownDraft !== "string") {
     return undefined;
   }
+  if (
+    value.aiCandidate !== undefined &&
+    (typeof value.aiCandidate !== "string" || value.aiCandidate.length > 1_000_000)
+  ) {
+    return undefined;
+  }
 
   if (
     !isRecord(value.document) ||
@@ -287,6 +294,7 @@ export function normalizeDraftSnapshot(value: unknown): DraftSnapshot | undefine
     document: value.version === 1 ? restoreLegacyTitleOnlyStep(value.document) : value.document,
     preferences,
     ...(value.markdownDraft ? { markdownDraft: value.markdownDraft as string } : {}),
+    ...(value.aiCandidate ? { aiCandidate: value.aiCandidate } : {}),
   };
 }
 
@@ -317,6 +325,7 @@ export function createDraftSnapshot(
   document: JSONContent,
   preferences: DraftPreferences,
   markdownDraft = "",
+  aiCandidate = "",
 ): DraftSnapshot {
   return {
     version: 2,
@@ -324,6 +333,7 @@ export function createDraftSnapshot(
     document,
     preferences,
     ...(markdownDraft ? { markdownDraft } : {}),
+    ...(aiCandidate ? { aiCandidate } : {}),
   };
 }
 
@@ -332,6 +342,7 @@ export function createDraftHistorySnapshot(
   preferences: DraftPreferences,
   markdownDraft = "",
   kind: "manual" | "automatic" = "manual",
+  aiCandidate = "",
 ): DraftHistorySnapshot {
   const timestamp = new Date().toISOString();
 
@@ -344,6 +355,7 @@ export function createDraftHistorySnapshot(
     document,
     preferences,
     ...(markdownDraft ? { markdownDraft } : {}),
+    ...(aiCandidate ? { aiCandidate } : {}),
   };
 }
 

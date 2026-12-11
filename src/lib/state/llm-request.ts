@@ -4,7 +4,14 @@ import {
   type LlmRequestInput,
 } from "#lib/editor/llm-generation.ts";
 
-export type LlmGenerationState = "idle" | "loading" | "stale" | "ready" | "incomplete" | "error";
+export type LlmGenerationState =
+  | "idle"
+  | "loading"
+  | "stale"
+  | "ready"
+  | "incomplete"
+  | "error"
+  | "cancelled";
 
 type RequestLlm = (input: LlmRequestInput) => Promise<LlmMarkdownResult>;
 
@@ -70,6 +77,12 @@ export function createLlmRequestController({
     turn += 1;
     publishError("");
     publishState(inFlight ? "stale" : "idle");
+  }
+
+  function stop() {
+    if (!inFlight) return;
+    cancel();
+    publishState("cancelled");
   }
 
   async function generate(input: Omit<LlmRequestInput, "signal">) {
@@ -149,5 +162,5 @@ export function createLlmRequestController({
     cancel();
   }
 
-  return { cancel, markInputChanged, generate, dispose, clearError: () => publishError("") };
+  return { cancel, stop, markInputChanged, generate, dispose, clearError: () => publishError("") };
 }
