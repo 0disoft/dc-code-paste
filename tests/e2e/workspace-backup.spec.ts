@@ -9,6 +9,10 @@ import { createPresetSnapshot, presetStorageKey } from "#lib/editor/preset-stora
 import { createWorkspaceBackup, type BackupContents } from "#lib/editor/workspace-backup.ts";
 import { readWorkspaceRecord, readActiveDraft } from "../fixtures/draft-browser";
 
+type BackupTestWindow = typeof window & {
+  completedBackupWrites: { draftIds: string[]; history: number };
+};
+
 const preferences: DraftPreferences = {
   language: "cpp",
   theme: "github-light",
@@ -191,11 +195,21 @@ test("rolls back the draft batch and reports a separately retryable preset write
   await page.evaluate((presetKey) => {
     const originalAdd = IDBObjectStore.prototype.add;
     const originalSet = Storage.prototype.setItem;
-    let contentWrites = 0;
+    const writes: BackupTestWindow["completedBackupWrites"] = { draftIds: [], history: 0 };
+    (window as BackupTestWindow).completedBackupWrites = writes;
     IDBObjectStore.prototype.add = function (value, key) {
-      if (this.name === "content" && ++contentWrites === 2)
-        throw new DOMException("quota", "QuotaExceededError");
-      return originalAdd.call(this, value, key);
+      const request = originalAdd.call(this, value, key);
+      if (this.name === "content") {
+        request.addEventListener("success", () => {
+          writes.draftIds.push(String(request.result));
+          if (writes.draftIds.length === 2) this.transaction.abort();
+        });
+      } else if (this.name === "history" && this.transaction.objectStoreNames.contains("content")) {
+        request.addEventListener("success", () => {
+          writes.history += 1;
+        });
+      }
+      return request;
     };
     window.addEventListener(
       "fail-backup-presets",
@@ -218,9 +232,18 @@ test("rolls back the draft batch and reports a separately retryable preset write
   }, presetStorageKey);
   await expect((await openBackup(page, bytes)).getByText("이동할 첫 글")).toBeVisible();
   const button = restore.getByRole("button", { name: "선택 항목 복원", exact: true });
+  const draftsBefore = await readWorkspaceRecord(page, "drafts");
+  expect(draftsBefore).toHaveLength(1);
   await button.click();
   await expect(restore.getByRole("alert")).toBeVisible();
-  expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(1);
+  const writes = await page.evaluate(() => (window as BackupTestWindow).completedBackupWrites);
+  expect(writes.draftIds).toHaveLength(2);
+  expect(writes.history).toBe(source.drafts[0].history.length);
+  expect(await readWorkspaceRecord(page, "drafts")).toEqual(draftsBefore);
+  for (const id of writes.draftIds) {
+    expect(await readWorkspaceRecord(page, "content", id)).toBeUndefined();
+    expect(await readWorkspaceRecord(page, "history", id)).toEqual([]);
+  }
   expect(await page.evaluate((key) => localStorage.getItem(key), presetStorageKey)).toBeNull();
   await page.evaluate(() => window.dispatchEvent(new Event("fail-backup-presets")));
   await button.click();
