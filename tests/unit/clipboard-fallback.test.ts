@@ -119,6 +119,19 @@ describe("clipboard fallback after async API failure", () => {
     expect(activeElement.focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
+  it("mounts both fallback targets within the open export dialog", async () => {
+    const { target } = mockBrowser();
+    const append = vi.fn<(node: unknown) => void>();
+    const dialog = { append } as unknown as HTMLDialogElement;
+
+    await copyDcHtml("<p>복사</p>", "복사", dialog);
+    await copyPlainText("복사", dialog);
+
+    expect(append.mock.calls).toEqual([[target], [target]]);
+    expect(document.body.append).not.toHaveBeenCalled();
+    expect(target.remove).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back when ClipboardItem construction rejects the payload", async () => {
     const { write, execCommand } = mockBrowser();
     vi.stubGlobal(

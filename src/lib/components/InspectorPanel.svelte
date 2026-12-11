@@ -4,6 +4,7 @@
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
     import BlockActionsSection from "./BlockActionsSection.svelte";
+    import SelectedBlockExport from "./SelectedBlockExport.svelte";
     import SummaryAppearanceSection from "./SummaryAppearanceSection.svelte";
     import CodeBlockSection from "./CodeBlockSection.svelte";
     import CalloutSection from "./CalloutSection.svelte";
@@ -114,6 +115,7 @@
             role="tabpanel"
             aria-labelledby="selection-tab"
         >
+            <SelectedBlockExport />
             {#if blockInfo === null}
                 <div class="ui-card">
                     <strong>선택한 블록 없음</strong>

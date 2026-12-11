@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 
-import { copyDcHtml, copyDcHtmlWhenReady, copyPlainText } from "#lib/dc/clipboard.ts";
+import { copyDcHtml, copyDcHtmlWhenReady, copyPlainText, tryCopyPng } from "#lib/dc/clipboard.ts";
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
 import type { DocumentSnapshot } from "#lib/editor/document-snapshot.ts";
 import type { DraftPreferences } from "#lib/editor/draft-storage.ts";
@@ -76,9 +76,14 @@ function scheduleCopiedStateReset({
 }
 
 export type CopyChannel = "preview" | "source" | "guide" | "saved";
-export type CopyTaskChannel = CopyChannel | "png";
+export type CopyTaskChannel = CopyChannel | "png" | "png-download" | "selection";
 
-/** Clipboard writes from all entry points share one in-flight task. */
+export async function copyPngWithFallback(png: Promise<Blob>): Promise<"copied" | Blob> {
+  const [blob, copied] = await Promise.all([png, tryCopyPng(png)]);
+  return copied ? "copied" : blob;
+}
+
+/** Clipboard writes and PNG downloads share one in-flight task. */
 export function createCopyTaskController(publish: (channel: CopyTaskChannel | null) => void) {
   let active = false;
   let disposed = false;

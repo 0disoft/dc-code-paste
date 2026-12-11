@@ -62,7 +62,11 @@ function preserveBrowserSelection() {
   };
 }
 
-async function copyDcHtmlFallback(html: string, plainText: string): Promise<void> {
+async function copyDcHtmlFallback(
+  html: string,
+  plainText: string,
+  container?: HTMLElement,
+): Promise<void> {
   if (typeof window === "undefined" || typeof document === "undefined") {
     throw new Error("Clipboard is available only in the browser.");
   }
@@ -81,7 +85,7 @@ async function copyDcHtmlFallback(html: string, plainText: string): Promise<void
   };
   try {
     target.innerHTML = html;
-    document.body.append(target);
+    (container ?? document.body).append(target);
     const selection = window.getSelection();
     const range = document.createRange();
     range.selectNodeContents(target);
@@ -99,7 +103,11 @@ async function copyDcHtmlFallback(html: string, plainText: string): Promise<void
   }
 }
 
-export async function copyDcHtml(html: string, plainText: string): Promise<void> {
+export async function copyDcHtml(
+  html: string,
+  plainText: string,
+  fallbackContainer?: HTMLElement,
+): Promise<void> {
   const ClipboardItemCtor = getClipboardItemConstructor();
 
   if (ClipboardItemCtor && typeof navigator !== "undefined" && navigator.clipboard?.write) {
@@ -112,7 +120,7 @@ export async function copyDcHtml(html: string, plainText: string): Promise<void>
     }
   }
 
-  await copyDcHtmlFallback(html, plainText);
+  await copyDcHtmlFallback(html, plainText, fallbackContainer);
 }
 
 export async function copyDcHtmlWhenReady(
@@ -155,7 +163,7 @@ export async function tryCopyPng(png: Promise<Blob>): Promise<boolean> {
   }
 }
 
-export async function copyPlainText(text: string): Promise<void> {
+export async function copyPlainText(text: string, fallbackContainer?: HTMLElement): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -177,7 +185,7 @@ export async function copyPlainText(text: string): Promise<void> {
   target.style.top = "0";
   const restore = preserveBrowserSelection();
   try {
-    document.body.append(target);
+    (fallbackContainer ?? document.body).append(target);
     target.select();
     const copied = document.execCommand("copy");
     if (!copied) {

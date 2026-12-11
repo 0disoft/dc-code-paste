@@ -14,6 +14,7 @@
     import { PreviewPngSizeError, renderPreviewPng } from "#lib/dc/preview-png.ts";
     import { mountPreviewArticle } from "#lib/dc/preview-article.ts";
     import type { DcRenderedArticle } from "#lib/dc/export/rendered-article.ts";
+    import PngDownloadParts from "./PngDownloadParts.svelte";
 
     type Props = {
         hidden?: boolean;
@@ -41,6 +42,12 @@
     );
     const pngDownload = $derived(typeof pngFeedback === "object" ? pngFeedback : undefined);
     const pngBusy = $derived(workspace.activeCopyChannel === "png");
+    let splitSource = $state.raw<{ article: DcRenderedArticle; mode: typeof previewWidth; width: number }>();
+    const pngSplit = $derived(
+        splitSource?.article === workspace.previewArticle && splitSource?.mode === previewWidth
+            ? splitSource
+            : undefined,
+    );
     const layoutLabel = $derived(readingLayoutOptions.find((item) => item.value === workspace.readingLayout)!.label);
     const widths = [
         { value: "fit", label: "맞춤", width: "100%" },
@@ -76,6 +83,17 @@
             if (feedback) pngResult = { ...source, feedback };
         } catch (error) {
             pngResult = { ...source, feedback: error instanceof PreviewPngSizeError ? "too-large" : "error" };
+            if (error instanceof PreviewPngSizeError && article === workspace.previewArticle && source.width === previewWidth) {
+                splitSource = { article, mode: previewWidth, width: Math.ceil(surface.getBoundingClientRect().width) };
+            }
+        }
+    }
+
+    function togglePngSplit() {
+        if (pngSplit) {
+            splitSource = undefined;
+        } else if (previewSurface && workspace.previewArticle) {
+            splitSource = { article: workspace.previewArticle, mode: previewWidth, width: Math.ceil(previewSurface.getBoundingClientRect().width) };
         }
     }
 
@@ -181,6 +199,9 @@
                     {/if}
                     {pngBusy ? "PNG 생성 중" : "PNG 복사"}
                 </button>
+                <button class="ui-btn ui-btn--outline" type="button" aria-expanded={Boolean(pngSplit)} disabled={!previewSurface || !workspace.canCopySource} onclick={togglePngSplit}>
+                    PNG 분할 다운로드
+                </button>
                 {#if pngDownload}
                     <button class="ui-btn ui-btn--outline" type="button" disabled={!workspace.canCopySource} onclick={downloadPng}>
                         PNG 다운로드
@@ -210,9 +231,15 @@
             <p class="canvas-notice" role="status">클립보드에 이미지를 복사할 수 없습니다. PNG를 다운로드할 수 있습니다.</p>
         {:else if pngFeedback === "too-large" || pngFeedback === "error"}
             <p class="canvas-notice is-error" role="alert">
-                {pngFeedback === "too-large" ? "글이 너무 길어 한 장의 PNG로 만들 수 없습니다." : "PNG 이미지를 만들지 못했습니다. 다시 시도해 주세요."}
+                {pngFeedback === "too-large" ? "글이 길어 한 장의 PNG로 만들 수 없습니다. 분할 다운로드에서 구간을 선택해 주세요." : "PNG 이미지를 만들지 못했습니다. 다시 시도해 주세요."}
             </p>
         {/if}
+    {/if}
+
+    {#if !hidden && pngSplit?.width && !workspace.isRendering && workspace.previewMode === "rendered" && !comparing && !reviewing && !showPublication}
+        <div class="png-split-panel">
+            <PngDownloadParts article={pngSplit.article} width={pngSplit.width} filename="dc-code-paste" />
+        </div>
     {/if}
 
     <div class="canvas-scroll">
@@ -279,6 +306,8 @@
 </div>
 
 <style>
+    .png-split-panel { padding: 12px 16px 0; }
+
     .preview-stage {
         min-height: 100%;
         padding: 16px;

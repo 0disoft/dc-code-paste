@@ -4,10 +4,12 @@ import { createArticleEditorMount } from "#lib/state/editor-mount.ts";
 import type { Editor, JSONContent } from "@tiptap/core";
 import {
   selectedBlockInfo,
+  selectedBlockTarget,
   setSelectedBlockAppearance as updateBlockAppearance,
   isPaletteBlockKind,
   type PaletteBlockKind,
 } from "#lib/editor/block-inspector.ts";
+import { selectedTopLevelBlockRange } from "#lib/editor/block-selection.ts";
 import {
   availableBlockActions,
   applyBlockAction,
@@ -72,7 +74,7 @@ import {
   readCopiedOutput,
   type CopiedOutput,
 } from "#lib/editor/copied-output.ts";
-import { copyDcHtml, copyPlainText, tryCopyPng } from "#lib/dc/clipboard.ts";
+import { copyDcHtml, copyPlainText } from "#lib/dc/clipboard.ts";
 import { exportDocumentToPlainText } from "#lib/dc/export-plain-text.ts";
 import {
   clearWritingDefaults,
@@ -247,6 +249,7 @@ import {
 
 import {
   copyDcPreview,
+  copyPngWithFallback,
   copyPlainTextWithState,
   copyRenderedHtml,
   createCopyFeedbackController,
@@ -1846,6 +1849,22 @@ export function createWorkspaceState() {
     };
   }
 
+  function captureSelectedBlocks() {
+    if (!editor || editorMountState !== "ready") return;
+    const { doc, selection } = editor.state;
+    const range = selectedTopLevelBlockRange(selection);
+    if (!range) return;
+    const single = selection.empty ? selectedBlockTarget(editor)?.node : undefined;
+    const content = single
+      ? [readDocument(single).toJSON()]
+      : Array.from({ length: range.end - range.start }, (_, index) =>
+          readDocument(doc.child(range.start + index)).toJSON(),
+        );
+    const snapshot = snapshotJson({ type: "doc", content });
+    if (snapshot.isEmpty) return;
+    return { snapshot, options: exportOptions(), blockCount: content.length };
+  }
+
   function matchesCurrentPublication(snapshot: PublicationSnapshot) {
     return (
       snapshot.draftId === activeDraftId &&
@@ -3332,9 +3351,7 @@ export function createWorkspaceState() {
     if (!canCopySource || isCopyDisabled) return;
     let result: "copied" | Blob | undefined;
     await copyTasks.run("png", async () => {
-      const png = render();
-      const [blob, copied] = await Promise.all([png, tryCopyPng(png)]);
-      result = copied ? "copied" : blob;
+      result = await copyPngWithFallback(render());
     });
     return result;
   }
@@ -4743,6 +4760,19 @@ export function createWorkspaceState() {
     copyPreview,
     copySourceHtml,
     copyPreviewPng,
+    captureSelectedBlocks,
+    renderSelectedBlocks(
+      source: NonNullable<ReturnType<typeof captureSelectedBlocks>>,
+      signal: AbortSignal,
+    ) {
+      return exportSession.renderSnapshot(source.snapshot, source.options, signal);
+    },
+    runSelectionCopy(task: () => Promise<void>) {
+      return copyTasks.run("selection", task);
+    },
+    runPngDownload(task: () => Promise<void>) {
+      return copyTasks.run("png-download", task);
+    },
     copyLlmAuthoringGuide,
     generateMarkdownWithLlm,
     toggleToolPanel,
