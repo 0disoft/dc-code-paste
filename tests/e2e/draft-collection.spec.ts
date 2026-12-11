@@ -232,10 +232,13 @@ test("rolls back archiving the active draft when its replacement cannot open", a
   await expect(page.locator(".article-editor")).toHaveText("");
   await replaceWithMarkdown(page, "# 대체 초안");
   await expect.poll(async () => JSON.stringify(await readActiveDraft(page))).toContain("대체 초안");
-  await seedDraftContent(page, {
-    ...snapshot("대체 초안"),
-    document: { type: "doc", content: [{ type: "unknownNode" }] },
-  });
+  await waitForDraftSave(page);
+  const replacementId = await page.evaluate(
+    () => sessionStorage.getItem("dc-code-paste:active-draft") ?? "initial",
+  );
+  expect(replacementId).not.toBe("initial");
+  const unavailable = { type: "doc", content: [{ type: "unknownNode" }] };
+  await seedDraftContent(page, { ...snapshot("대체 초안"), document: unavailable });
 
   const list = page.getByRole("region", { name: "내 글", exact: true });
   await openTool(page, "저장함");
@@ -244,6 +247,12 @@ test("rolls back archiving the active draft when its replacement cannot open", a
     .first()
     .click();
   await expect(page.locator(".article-editor")).toContainText("기존 글");
+  expect(await readWorkspaceRecord(page, "content", replacementId)).toMatchObject({
+    document: unavailable,
+  });
+  await waitForDraftSave(page);
+  const activeBefore = await readWorkspaceRecord(page, "drafts", "initial");
+  expect(activeBefore).toMatchObject({ archived: false });
   await openTool(page, "저장함");
   await list.getByRole("button", { name: "기존 글 보관", exact: true }).click();
   await expect(
@@ -251,7 +260,7 @@ test("rolls back archiving the active draft when its replacement cannot open", a
   ).toBeVisible();
 
   await expect(page.locator(".article-editor")).toContainText("기존 글");
-  expect(await readWorkspaceRecord(page, "drafts", "initial")).toMatchObject({ archived: false });
+  expect(await readWorkspaceRecord(page, "drafts", "initial")).toEqual(activeBefore);
   expect(await readWorkspaceRecord(page, "meta", "lastOpened")).toBe("initial");
 });
 
