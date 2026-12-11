@@ -130,13 +130,6 @@ import { EditorState } from "@tiptap/pm/state";
 import { createDraftFile, readDraftFile } from "#lib/editor/draft-file.ts";
 import { downloadTextFile } from "#lib/dc/download-file.ts";
 import {
-  createWorkspaceBackup,
-  planPresetRestore,
-  readWorkspaceBackup,
-  type BackupContents,
-  type BackupSelection,
-} from "#lib/editor/workspace-backup.ts";
-import {
   prepareMarkdownImportDocument,
   type MarkdownApplyMode,
 } from "#lib/editor/markdown-import-validation.ts";
@@ -242,7 +235,6 @@ import {
   createPresetSnapshot,
   deletePresetSnapshot,
   readPresetSnapshots,
-  readPresetSnapshotsForUpdate,
   renamePresetSnapshot,
   writePresetSnapshots,
   type PresetSnapshot,
@@ -278,6 +270,7 @@ import {
 } from "#lib/state/draft-persistence.ts";
 import { createDraftHistoryController, draftHistoryFingerprint } from "#lib/state/draft-history.ts";
 import { createPresetController } from "#lib/state/preset-controller.ts";
+import { createWorkspaceBackupActions } from "#lib/state/workspace-backup-actions.ts";
 
 export function createWorkspaceState() {
   let bodyFontFamily = $state<string>(defaultProseFontFamily);
@@ -687,6 +680,19 @@ export function createWorkspaceState() {
       presetName = "";
     },
   });
+  const { exportWorkspaceBackup, reviewWorkspaceBackup, restoreWorkspaceBackup } =
+    createWorkspaceBackupActions({
+      getRepository: () => draftRepository,
+      getActiveDraftId: () => activeDraftId,
+      getSchema: () => (editor && !editor.isDestroyed ? editor.schema : undefined),
+      getStorage: draftStorage,
+      flushDraft: draftPersistence.flush,
+      onDraftsRestored(id) {
+        announceDraftChange(id, "draft");
+        void refreshDraftList();
+      },
+      onPresetsRestored: presetController.refresh,
+    });
   const editorCommands = createEditorCommandAdapter({
     getEditor: () => editor,
     onCommand: refreshEditorState,
@@ -871,107 +877,6 @@ export function createWorkspaceState() {
       name: draftHistoryName(snapshot),
       updatedAt: snapshot.updatedAt,
     }));
-  }
-
-  async function exportWorkspaceBackup(selection: BackupSelection, signal: AbortSignal) {
-    const repository = draftRepository;
-    if (selection.drafts.length && !repository) throw new Error("초안 저장소를 열지 못했습니다.");
-    if (
-      selection.drafts.some(({ id }) => id === activeDraftId) &&
-      !(await draftPersistence.flush())
-    )
-      throw new Error(
-        "현재 글을 저장하지 못했습니다. 충돌을 해결하거나 이 글을 단일 초안 파일로 저장해 주세요.",
-      );
-    const drafts = selection.drafts.length
-      ? await repository!.readBackupDrafts(selection.drafts)
-      : [];
-    signal.throwIfAborted();
-    const storage = draftStorage();
-    const availablePresets =
-      selection.presetIds.length && storage ? readPresetSnapshotsForUpdate(storage, true) : [];
-    const selected = new Set(selection.presetIds);
-    const chosenPresets = availablePresets?.filter(({ id }) => selected.has(id));
-    if (!chosenPresets || chosenPresets.length !== selected.size)
-      throw new Error("선택한 프리셋이 바뀌었거나 읽을 수 없습니다. 목록을 다시 확인해 주세요.");
-    const backup = createWorkspaceBackup({ drafts, presets: chosenPresets });
-    downloadTextFile(backup.filename, backup.content, "application/json");
-  }
-
-  async function reviewWorkspaceBackup(file: File, signal: AbortSignal) {
-    const current = editor;
-    if (!current || current.isDestroyed) throw new Error("편집기를 연 뒤 다시 시도해 주세요.");
-    const contents = await readWorkspaceBackup(file, current.schema);
-    signal.throwIfAborted();
-    const repository = draftRepository;
-    if (contents.drafts.length && !repository)
-      throw new Error("새 초안을 저장할 브라우저 저장소를 열지 못했습니다.");
-    const draftDuplicates = contents.drafts.length
-      ? (await repository!.inspectBackup(contents.drafts)).duplicates
-      : [];
-    signal.throwIfAborted();
-    const storage = draftStorage();
-    const existing = storage && readPresetSnapshotsForUpdate(storage, true);
-    const presets = existing && planPresetRestore(contents.presets, existing);
-    return {
-      contents,
-      draftDuplicates,
-      presetDuplicates: presets ? presets.existingDuplicates : [],
-      presetCapacity: presets ? presets.remaining : undefined,
-    };
-  }
-
-  function preparePresetBackupRestore(selected: BackupContents["presets"]) {
-    const storage = draftStorage();
-    const existing = storage && readPresetSnapshotsForUpdate(storage, true);
-    if (!storage || !existing) throw new Error("프리셋 저장소를 읽지 못했습니다.");
-    const plan = planPresetRestore(selected, existing);
-    if (plan.additions.length > plan.remaining)
-      throw new Error(
-        `프리셋을 ${plan.remaining}개 더 저장할 수 있습니다. 복원할 프리셋을 줄여 주세요.`,
-      );
-    return { ...plan, storage, existing };
-  }
-
-  async function restoreWorkspaceBackup(contents: BackupContents) {
-    const repository = draftRepository;
-    if (contents.drafts.length && !repository)
-      throw new Error("새 초안을 저장할 브라우저 저장소를 열지 못했습니다.");
-    if (contents.presets.length) preparePresetBackupRestore(contents.presets);
-    const drafts = contents.drafts.length
-      ? await repository!.restoreBackup(contents.drafts)
-      : { added: [], duplicates: [] };
-    if (drafts.added.length) {
-      announceDraftChange(drafts.added[0].id, "draft");
-      void refreshDraftList();
-    }
-    let presetCount = 0;
-    let presetDuplicates = 0;
-    let presetError = "";
-    if (contents.presets.length) {
-      try {
-        // The draft transaction can yield to another tab. Re-plan against the latest presets.
-        const plan = preparePresetBackupRestore(contents.presets);
-        if (
-          plan.additions.length &&
-          !writePresetSnapshots(plan.storage, [...plan.additions, ...plan.existing])
-        )
-          throw new Error(
-            "프리셋을 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.",
-          );
-        presetCount = plan.additions.length;
-        presetDuplicates = plan.duplicates.length;
-        presetController.refresh();
-      } catch (error) {
-        presetError = error instanceof Error ? error.message : "프리셋을 저장하지 못했습니다.";
-      }
-    }
-    return {
-      drafts: drafts.added.length,
-      presets: presetCount,
-      duplicates: drafts.duplicates.length + presetDuplicates,
-      presetError,
-    };
   }
 
   async function importDraftFile(file: File, signal?: AbortSignal) {
