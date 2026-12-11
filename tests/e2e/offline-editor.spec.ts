@@ -91,6 +91,40 @@ test(
 );
 
 test(
+  "rebuilds the offline shell during an online visit after Cache Storage is cleared",
+  { tag: "@pages-smoke" },
+  async ({ page, context, baseURL }) => {
+    test.skip(!baseURL?.endsWith("/dc-code-paste/"), "served by the Pages artifact fixture");
+    const editor = await openPreparedEditor(page);
+    const draft = "캐시 삭제 후 다시 열 초안";
+    await editor.locator("p").first().fill(draft);
+    await expect.poll(async () => JSON.stringify(await readActiveDraft(page))).toContain(draft);
+
+    const cacheName = await page.evaluate(async () => {
+      const key = (await caches.keys()).find((name) => name.startsWith("dc-code-paste:"));
+      if (!key || !(await caches.delete(key))) throw new Error("Offline cache was not removed");
+      return key;
+    });
+    await page.reload();
+    await expect(editor).toContainText(draft);
+    await expect
+      .poll(() =>
+        page.evaluate(async (key) => {
+          const cache = await caches.open(key);
+          return Boolean(await cache.match((await navigator.serviceWorker.ready).scope));
+        }, cacheName),
+      )
+      .toBe(true);
+
+    await context.addCookies([{ name: "dc-test-offline", value: "true", url: page.url() }]);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(editor).toContainText(draft);
+    await expect(await openHtmlSource(page)).toHaveValue(/캐시 삭제 후 다시 열 초안/);
+  },
+);
+
+test(
   "waits for a successful draft save before applying a worker update",
   { tag: "@pages-smoke" },
   async ({ page, baseURL }) => {
