@@ -3,7 +3,7 @@ import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/st
 import { closeHistory } from "@tiptap/pm/history";
 import { selectedRelationPassage, textblockRelationPassage } from "./sentence-relation-commands.ts";
 import { createRelationId, normalizeRelationAnchorIds } from "./sentence-relations-format.ts";
-import { relationAnchorCatalog } from "./sentence-relations.ts";
+import { relationAnchorCatalog, removeRelationAnchors } from "./sentence-relations.ts";
 import {
   normalizeReadingNotes,
   normalizeReadingNoteText,
@@ -122,16 +122,7 @@ export function removeReadingNoteTransaction(state: EditorState, id: string) {
   if (!notes || !note || !type) return null;
   const removed = new Set(note.parts.map((part) => part.id));
   const tr = closeHistory(state.tr);
-  state.doc.descendants((node, position) => {
-    const mark = node.marks.find((item) => item.type === type);
-    if (!mark || !node.isInline) return;
-    const ids = (normalizeRelationAnchorIds(mark.attrs.ids) ?? []).filter(
-      (identity) => !removed.has(identity),
-    );
-    if (ids.length === mark.attrs.ids.length) return;
-    tr.removeMark(position, position + node.nodeSize, type);
-    if (ids.length) tr.addMark(position, position + node.nodeSize, type.create({ ids }));
-  });
+  removeRelationAnchors(tr, type, removed);
   return tr
     .setDocAttribute(
       "readingNotes",

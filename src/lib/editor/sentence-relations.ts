@@ -1,5 +1,6 @@
 import { Extension, Mark } from "@tiptap/core";
-import type { Node } from "@tiptap/pm/model";
+import type { MarkType, Node } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
 import {
   normalizeRelationAnchorIds,
   normalizeSentenceRelations,
@@ -102,6 +103,21 @@ export function relationAnchorCatalog(document: Node | undefined) {
     }
   });
   return anchors;
+}
+
+export function removeRelationAnchors(
+  transaction: Transaction,
+  type: MarkType,
+  removed: ReadonlySet<string>,
+) {
+  transaction.doc.descendants((node, position) => {
+    const mark = node.marks.find((item) => item.type === type);
+    if (!mark || !node.isInline) return;
+    const ids = (normalizeRelationAnchorIds(mark.attrs.ids) ?? []).filter((id) => !removed.has(id));
+    if (ids.length === mark.attrs.ids.length) return;
+    transaction.removeMark(position, position + node.nodeSize, type);
+    if (ids.length) transaction.addMark(position, position + node.nodeSize, type.create({ ids }));
+  });
 }
 
 function combinedState(states: RelationState[]): RelationState {

@@ -14,7 +14,11 @@ import {
   type RelationPart,
   type SentenceRelationKind,
 } from "./sentence-relations-format.ts";
-import { relationAnchorCatalog, type RelationAnchor } from "./sentence-relations.ts";
+import {
+  relationAnchorCatalog,
+  removeRelationAnchors,
+  type RelationAnchor,
+} from "./sentence-relations.ts";
 
 type SelectedPart = { from: number; to: number; text: string };
 export type SelectedRelationPassage = { document: Node; parts: SelectedPart[] };
@@ -194,14 +198,7 @@ export function removeSentenceRelationTransaction(state: EditorState, identity: 
   if (!relations || !relation || !type) return null;
   const removed = new Set([...relation.claim, ...relation.related].map((part) => part.id));
   const tr = closeHistory(state.tr);
-  state.doc.descendants((node, position) => {
-    const mark = node.marks.find((item) => item.type === type);
-    if (!mark || !node.isInline) return;
-    const ids = (normalizeRelationAnchorIds(mark.attrs.ids) ?? []).filter((id) => !removed.has(id));
-    if (ids.length === mark.attrs.ids.length) return;
-    tr.removeMark(position, position + node.nodeSize, type);
-    if (ids.length) tr.addMark(position, position + node.nodeSize, type.create({ ids }));
-  });
+  removeRelationAnchors(tr, type, removed);
   tr.setDocAttribute(
     "sentenceRelations",
     relations.filter((item) => item.id !== identity),
