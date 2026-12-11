@@ -19,44 +19,45 @@ import { relationAnchorCatalog, type RelationAnchor } from "./sentence-relations
 type SelectedPart = { from: number; to: number; text: string };
 export type SelectedRelationPassage = { document: Node; parts: SelectedPart[] };
 
-export function selectedRelationPassage(
-  state: Pick<EditorState, "doc" | "schema" | "selection"> | undefined,
-): SelectedRelationPassage | null {
-  const type = state?.schema.marks.relationAnchor;
-  if (!state || !type || state.selection.empty) return null;
-  const parts: SelectedPart[] = [];
-  state.doc.nodesBetween(state.selection.from, state.selection.to, (block, position) => {
-    if (block.type.spec.code) return false;
-    if (!block.isTextblock) return;
-    if (!block.type.allowsMarkType(type)) return false;
-    let current: SelectedPart | undefined;
-    block.forEach((node, offset) => {
-      const start = position + 1 + offset;
-      const from = Math.max(start, state.selection.from);
-      const to = Math.min(start + node.nodeSize, state.selection.to);
-      if (from >= to) return;
-      if (node.marks.some((mark) => mark.type.name === "code")) {
-        current = undefined;
-        return;
-      }
-      const text = (node.isText ? node.text! : node.type.name === "hardBreak" ? "\n" : "").slice(
-        from - start,
-        to - start,
-      );
-      if (!text) {
-        current = undefined;
-        return;
-      }
-      if (current?.to === from) {
-        current.to = to;
-        current.text += text;
-      } else {
-        current = { from, to, text };
-        parts.push(current);
-      }
-    });
-    return false;
+function appendRelationParts(
+  parts: SelectedPart[],
+  block: Node,
+  position: number,
+  selectionFrom: number,
+  selectionTo: number,
+) {
+  let current: SelectedPart | undefined;
+  block.forEach((node, offset) => {
+    const start = position + 1 + offset;
+    const from = Math.max(start, selectionFrom);
+    const to = Math.min(start + node.nodeSize, selectionTo);
+    if (from >= to) return;
+    if (node.marks.some((mark) => mark.type.name === "code")) {
+      current = undefined;
+      return;
+    }
+    const text = (node.isText ? node.text! : node.type.name === "hardBreak" ? "\n" : "").slice(
+      from - start,
+      to - start,
+    );
+    if (!text) {
+      current = undefined;
+      return;
+    }
+    if (current?.to === from) {
+      current.to = to;
+      current.text += text;
+    } else {
+      current = { from, to, text };
+      parts.push(current);
+    }
   });
+}
+
+function validRelationPassage(
+  document: Node,
+  parts: SelectedPart[],
+): SelectedRelationPassage | null {
   const visible = parts.filter((part) => part.text.trim());
   if (
     !visible.length ||
@@ -64,7 +65,32 @@ export function selectedRelationPassage(
     visible.reduce((length, part) => length + part.text.length, 0) > maxRelationTextLength
   )
     return null;
-  return { document: state.doc, parts: visible };
+  return { document, parts: visible };
+}
+
+export function textblockRelationPassage(document: Node, block: Node, position: number) {
+  const type = document.type.schema.marks.relationAnchor;
+  if (!type || !block.isTextblock || block.type.spec.code || !block.type.allowsMarkType(type))
+    return null;
+  const parts: SelectedPart[] = [];
+  appendRelationParts(parts, block, position, position + 1, position + block.nodeSize - 1);
+  return validRelationPassage(document, parts);
+}
+
+export function selectedRelationPassage(
+  state: Pick<EditorState, "doc" | "schema" | "selection"> | undefined,
+): SelectedRelationPassage | null {
+  const type = state?.schema.marks.relationAnchor;
+  if (!state || !type || state.selection.empty) return null;
+  const { from, to } = state.selection;
+  const parts: SelectedPart[] = [];
+  state.doc.nodesBetween(from, to, (block, position) => {
+    if (block.type.spec.code) return false;
+    if (!block.isTextblock) return;
+    if (block.type.allowsMarkType(type)) appendRelationParts(parts, block, position, from, to);
+    return false;
+  });
+  return validRelationPassage(state.doc, parts);
 }
 
 export function mapSelectedRelationPassage(

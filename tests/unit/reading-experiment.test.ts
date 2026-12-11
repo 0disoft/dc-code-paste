@@ -105,6 +105,35 @@ it("builds ordered reading units, retains explicit intentions, and excludes code
   expect(createReadingNoteTransaction(state, units[2], "코드")).toHaveProperty("error");
 });
 
+it("keeps note eligibility and intention order across text and nested blocks", () => {
+  const marked = (text: string, intent: string) => ({
+    type: "text",
+    text,
+    marks: [{ type: "readingIntent", attrs: { intent } }],
+  });
+  const state = initial([
+    { type: "paragraph" },
+    {
+      type: "paragraph",
+      content: [marked("앞", "evidence"), marked("질문", "question"), marked("뒤", "evidence")],
+    },
+    { type: "paragraph", content: [{ type: "text", text: "code", marks: [{ type: "code" }] }] },
+    { type: "paragraph", content: [marked("가".repeat(8_001), "slow")] },
+    { type: "blockquote", content: [{ type: "paragraph", content: [marked("인용", "quote")] }] },
+  ]);
+  const units = readingExperimentUnits(state);
+  expect(units.map(({ index, intentions }) => [index, intentions])).toEqual([
+    [1, ["evidence", "question"]],
+    [2, []],
+    [3, ["slow"]],
+    [4, ["quote"]],
+  ]);
+  expect(units.map(({ canNote }) => canNote)).toEqual([true, false, false, true]);
+  for (const unit of units) {
+    expect("transaction" in createReadingNoteTransaction(state, unit, "메모")).toBe(unit.canNote);
+  }
+});
+
 it("stores multiline notes without changing prose, selection, links or formatting", () => {
   const state = initial([
     {

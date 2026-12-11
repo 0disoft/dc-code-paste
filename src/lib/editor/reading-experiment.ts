@@ -1,7 +1,7 @@
 import type { Node } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
-import { selectedRelationPassage } from "./sentence-relation-commands.ts";
+import { selectedRelationPassage, textblockRelationPassage } from "./sentence-relation-commands.ts";
 import { createRelationId, normalizeRelationAnchorIds } from "./sentence-relations-format.ts";
 import { relationAnchorCatalog } from "./sentence-relations.ts";
 import {
@@ -36,9 +36,16 @@ export function readingExperimentUnits(state: EditorState | undefined): ReadingE
   if (!state) return [];
   const intentions = readingPassages(state.doc);
   const units: ReadingExperimentUnit[] = [];
+  let nextIntention = 0;
   state.doc.forEach((node, position, index) => {
     if (!node.textContent.trim() && node.type.name !== "horizontalRule" && !node.attrs.label)
       return;
+    const end = position + node.nodeSize;
+    const unitIntentions = new Set<string>();
+    while (nextIntention < intentions.length && intentions[nextIntention].from < end) {
+      const passage = intentions[nextIntention++];
+      if (passage.from >= position && passage.to <= end) unitIntentions.add(passage.intent);
+    }
     const unit: ReadingExperimentUnit = {
       index,
       position,
@@ -47,15 +54,13 @@ export function readingExperimentUnits(state: EditorState | undefined): ReadingE
       text: node.textBetween(0, node.content.size, "\n"),
       code: node.type.spec.code === true,
       canNote: false,
-      intentions: [
-        ...new Set(
-          intentions
-            .filter((passage) => passage.from >= position && passage.to <= position + node.nodeSize)
-            .map((passage) => passage.intent),
-        ),
-      ],
+      intentions: [...unitIntentions],
     };
-    unit.canNote = !unit.code && !!passageForUnit(state, unit);
+    unit.canNote =
+      !unit.code &&
+      !!(node.isTextblock
+        ? textblockRelationPassage(state.doc, node, position)
+        : passageForUnit(state, unit));
     units.push(unit);
   });
   return units;
