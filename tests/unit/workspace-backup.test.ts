@@ -1,7 +1,7 @@
-import { getSchema } from "@tiptap/core";
+import { getSchema, type JSONContent } from "@tiptap/core";
 import { expect, it } from "vitest";
 import { createEditorExtensions } from "#lib/editor/extensions.ts";
-import { createDraftFile } from "#lib/editor/draft-file.ts";
+import { createDraftFile, readDraftFile } from "#lib/editor/draft-file.ts";
 import {
   createDraftHistorySnapshot,
   createDraftSnapshot,
@@ -65,6 +65,47 @@ it("reads the legacy single-draft format as one selectable draft", async () => {
     drafts: [{ id: "single-draft", archived: false, snapshot: input, history: [] }],
     presets: [],
   });
+});
+
+it.each(["node", "mark"])(
+  "rejects excessive JSON nesting in a %s attribute before import",
+  async (kind) => {
+    let metadata: unknown = "metadata";
+    for (let depth = 0; depth < 200; depth += 1) metadata = { value: metadata };
+    const content =
+      kind === "node"
+        ? [{ type: "summaryBox", attrs: { label: metadata }, content: [{ type: "summaryItem" }] }]
+        : [
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: "본문",
+                  marks: [{ type: "textStyle", attrs: { color: metadata } }],
+                },
+              ],
+            },
+          ];
+    const snapshot = createDraftSnapshot({ type: "doc", content }, preferences);
+    const backup = JSON.stringify({
+      format: "dc-code-paste:workspace-backup",
+      version: 1,
+      drafts: [{ id: "nested-attributes", archived: false, snapshot, history: [] }],
+      presets: [],
+    });
+
+    await expect(readDraftFile(file(JSON.stringify(snapshot)), schema)).rejects.toThrow("JSON");
+    await expect(readWorkspaceBackup(file(backup), schema)).rejects.toThrow("형식");
+  },
+);
+
+it("continues to accept valid documents at the editor's nesting limit", async () => {
+  let block: JSONContent = { type: "paragraph", content: [{ type: "text", text: "본문" }] };
+  for (let depth = 0; depth < 78; depth += 1) block = { type: "blockquote", content: [block] };
+  const snapshot = createDraftSnapshot({ type: "doc", content: [block] }, preferences);
+  const loaded = await readDraftFile(file(JSON.stringify(snapshot)), schema);
+  expect(schema.nodeFromJSON(loaded.document).textContent).toBe("본문");
 });
 
 it("rejects mixed valid and invalid documents, duplicate IDs and future versions before restore", async () => {

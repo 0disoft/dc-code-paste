@@ -59,6 +59,9 @@ type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const maxDraftChars = 2_000_000;
 const maxDraftNodes = 20_000;
+const maxDraftNodeDepth = 80;
+// A node level occupies an object and a content array. Leave room for mark and attribute data.
+const maxDraftJsonDepth = maxDraftNodeDepth * 2 + 16;
 const draftNodeTypes = new Set([
   "doc",
   "text",
@@ -116,12 +119,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isWithinDraftJsonDepth(value: unknown, depth = 0): boolean {
+  if (depth > maxDraftJsonDepth) return false;
+  if (typeof value !== "object" || value === null) return true;
+  const children = Array.isArray(value) ? value : Object.values(value);
+  return children.every((child) => isWithinDraftJsonDepth(child, depth + 1));
+}
+
 function isJsonContent(
   value: unknown,
   depth = 0,
   budget = { remaining: maxDraftNodes },
 ): value is JSONContent {
-  if (!isRecord(value) || depth > 80 || --budget.remaining < 0) {
+  if (!isRecord(value) || depth > maxDraftNodeDepth || --budget.remaining < 0) {
     return false;
   }
 
@@ -277,7 +287,8 @@ export function normalizeDraftSnapshot(value: unknown): DraftSnapshot | undefine
   if (
     !isRecord(value.document) ||
     value.document.type !== "doc" ||
-    !isJsonContent(value.document)
+    !isJsonContent(value.document) ||
+    !isWithinDraftJsonDepth(value.document)
   ) {
     return undefined;
   }
