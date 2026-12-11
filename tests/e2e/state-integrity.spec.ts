@@ -75,6 +75,7 @@ test("stops a stale tab from overwriting another tab's draft", async ({ page, co
   ).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
   expect(await storedDraftText(page)).toContain("OTHER_TAB_DRAFT");
+  await page.getByRole("button", { name: "저장 충돌 비교", exact: true }).click();
   await page.getByRole("button", { name: "다른 탭 초안 불러오기" }).click();
   await expect(page.locator(".article-editor")).toContainText("OTHER_TAB_DRAFT");
   await otherTab.close();

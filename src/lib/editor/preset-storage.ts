@@ -37,7 +37,7 @@ function createPresetId(): string {
   return `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function parsePresetRecord(value: unknown): PresetSnapshot | undefined {
+export function normalizePresetSnapshot(value: unknown): PresetSnapshot | undefined {
   if (
     !isRecord(value) ||
     value.version !== 1 ||
@@ -89,7 +89,7 @@ export function createPresetSnapshot(
   };
 }
 
-function decodePresetSnapshots(value: string): PresetSnapshot[] | undefined {
+function decodePresetSnapshots(value: string, strict = false): PresetSnapshot[] | undefined {
   let parsed: unknown;
 
   try {
@@ -102,20 +102,30 @@ function decodePresetSnapshots(value: string): PresetSnapshot[] | undefined {
     return undefined;
   }
 
-  return parsed.presets
-    .map(parsePresetRecord)
+  const presets = parsed.presets
+    .map(normalizePresetSnapshot)
     .filter((preset): preset is PresetSnapshot => Boolean(preset))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  if (
+    strict &&
+    (presets.length !== parsed.presets.length ||
+      new Set(presets.map(({ id }) => id)).size !== presets.length)
+  )
+    return undefined;
+  return presets;
 }
 
 export function parsePresetSnapshots(value: string): PresetSnapshot[] {
   return decodePresetSnapshots(value) ?? [];
 }
 
-export function readPresetSnapshotsForUpdate(storage: PresetStorage): PresetSnapshot[] | undefined {
+export function readPresetSnapshotsForUpdate(
+  storage: PresetStorage,
+  strict = false,
+): PresetSnapshot[] | undefined {
   try {
     const stored = storage.getItem(presetStorageKey);
-    return stored === null ? [] : decodePresetSnapshots(stored);
+    return stored === null ? [] : decodePresetSnapshots(stored, strict);
   } catch {
     return undefined;
   }

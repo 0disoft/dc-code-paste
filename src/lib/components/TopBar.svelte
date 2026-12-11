@@ -23,6 +23,7 @@
     import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
     import MobileEditingBar from "./MobileEditingBar.svelte";
     import OverflowMenu from "./OverflowMenu.svelte";
+    import DraftConflictReview from "./DraftConflictReview.svelte";
     import type { WorkspaceView } from "#lib/state/workspace-view.svelte.ts";
 
     type Props = {
@@ -383,9 +384,7 @@
         {#if workspace.draftSaveState === "error"}
             <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.retryDraftSave}>다시 저장</button>
         {:else}
-            <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.loadOtherTabDraft}>다른 탭 초안 불러오기</button>
-            <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.overwriteOtherTabDraft}>이 탭 내용으로 저장</button>
-            <button class="ui-btn ui-btn--outline" type="button" disabled={workspace.draftSwitching} onclick={workspace.saveConflictAsDraft}>내 글을 새 초안으로 저장</button>
+            <DraftConflictReview />
         {/if}
     </div>
 {/if}

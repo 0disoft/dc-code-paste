@@ -7,6 +7,7 @@ import {
   isManualDraftSnapshot,
   maxDraftHistoryCount,
   maxSavedDraftCount,
+  normalizeDraftHistorySnapshot,
   normalizeDraftSnapshot,
   parseDraftHistorySnapshots,
   parseDraftSnapshot,
@@ -14,6 +15,7 @@ import {
   type DraftSnapshot,
 } from "./draft-storage.ts";
 import { copiedOutputStorageKey, parseCopiedOutput, type CopiedOutput } from "./copied-output.ts";
+import type { BackupDraft, BackupSelection } from "./workspace-backup.ts";
 
 export const draftDatabaseName = "dc-code-paste:workspace";
 export const draftWorkspaceSignalKey = "dc-code-paste:workspace-change";
@@ -282,14 +284,101 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     return view;
   }
 
-  async function create(snapshot: DraftSnapshot) {
+  async function create(snapshot: DraftSnapshot, source?: Pick<DraftListItem, "id" | "revision">) {
     const view = await readwrite(["drafts", "content", "meta"], async (tx): Promise<DraftView> => {
+      if (source) {
+        const latest: DraftListItem | undefined = await result(
+          tx.objectStore("drafts").get(source.id),
+        );
+        if (latest?.revision !== source.revision) throw new Error("Draft revision changed.");
+      }
       const draft = addDraft(tx, snapshot);
       tx.objectStore("meta").put(draft.entry.id, "lastOpened");
       return { ...draft, history: [] };
     });
     saveTabId(view.entry.id);
     return view;
+  }
+
+  function readBackupDrafts(selections: BackupSelection["drafts"]): Promise<BackupDraft[]> {
+    return transact(["drafts", "content", "history"], "readonly", async (tx) => {
+      const drafts: BackupDraft[] = [];
+      for (const { id, historyIds } of selections) {
+        const current = await readDraft(tx, id);
+        const rows = historyIds.length ? sortedHistory(await historyRows(tx, id)) : [];
+        const wanted = new Set(historyIds);
+        const history = rows.filter((row) => wanted.has(row.id));
+        if (!current || history.length !== wanted.size)
+          throw new Error("선택한 초안이나 기록이 바뀌었습니다. 목록을 다시 확인해 주세요.");
+        drafts.push({ id, archived: current.entry.archived, snapshot: current.snapshot, history });
+      }
+      return drafts;
+    });
+  }
+
+  async function restoreBackupInTransaction(
+    tx: IDBTransaction,
+    drafts: readonly BackupDraft[],
+    add: boolean,
+  ) {
+    const entries: DraftListItem[] = await result(tx.objectStore("drafts").getAll());
+    const byTime = new Map<string, DraftListItem[]>();
+    for (const entry of entries) {
+      const matching = byTime.get(entry.updatedAt) ?? [];
+      matching.push(entry);
+      byTime.set(entry.updatedAt, matching);
+    }
+    const duplicates: string[] = [];
+    const added: DraftListItem[] = [];
+    for (const draft of drafts) {
+      const matching = byTime.get(draft.snapshot.updatedAt) ?? [];
+      const signature = JSON.stringify(draft.snapshot);
+      let duplicate = false;
+      for (const { id } of matching) {
+        const stored: unknown = await result(tx.objectStore("content").get(id));
+        if (JSON.stringify(normalizeDraftSnapshot(stored)) !== signature) continue;
+        const history = draft.history.length
+          ? new Map(
+              sortedHistory(await historyRows(tx, id)).map(
+                (row) => [row.id, JSON.stringify(normalizeDraftHistorySnapshot(row))] as const,
+              ),
+            )
+          : new Map();
+        if (draft.history.every((row) => history.get(row.id) === JSON.stringify(row))) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) {
+        duplicates.push(draft.id);
+      } else if (add) {
+        const { entry } = addDraft(tx, draft.snapshot);
+        for (const snapshot of draft.history) {
+          tx.objectStore("history").add({
+            draftId: entry.id,
+            id: snapshot.id,
+            snapshot,
+            ...(snapshot.recovery ? { recovery: true } : {}),
+          } satisfies HistoryRow);
+        }
+        matching.push(entry);
+        byTime.set(entry.updatedAt, matching);
+        added.push(entry);
+      }
+    }
+    return { duplicates, added };
+  }
+
+  function inspectBackup(drafts: readonly BackupDraft[]) {
+    return transact(["drafts", "content", "history"], "readonly", (tx) =>
+      restoreBackupInTransaction(tx, drafts, false),
+    );
+  }
+
+  function restoreBackup(drafts: readonly BackupDraft[]) {
+    return readwrite(["drafts", "content", "history"], (tx) =>
+      restoreBackupInTransaction(tx, drafts, true),
+    );
   }
 
   async function archive(
@@ -453,6 +542,9 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
     read,
     select,
     create,
+    readBackupDrafts,
+    inspectBackup,
+    restoreBackup,
     archive,
     save,
     recover,

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DraftRecord, DraftRepository } from "#lib/editor/draft-repository.ts";
 import { createDraftSnapshot, type DraftPreferences } from "#lib/editor/draft-storage.ts";
-import { createDraftPersistenceController } from "#lib/state/draft-persistence.ts";
+import {
+  createDraftPersistenceController,
+  draftFingerprint,
+} from "#lib/state/draft-persistence.ts";
 
 const preferences: DraftPreferences = {
   language: "cpp",
@@ -56,6 +59,11 @@ function harness() {
     setState,
     onSaved,
     getCurrent,
+    review: () => ({
+      id: stored.entry.id,
+      revision: stored.entry.revision,
+      localFingerprint: draftFingerprint(current),
+    }),
     stored: () => stored,
     edit: (text: string) => {
       current = createDraftSnapshot(document, preferences, text);
@@ -107,7 +115,8 @@ describe("transactional draft persistence", () => {
   });
 
   it("keeps both sides on a stale save and preserves the remote draft on explicit overwrite", async () => {
-    const { controller, edit, getCurrent, setRemote, stored, recovery, setState } = harness();
+    const { controller, edit, getCurrent, setRemote, stored, recovery, setState, review } =
+      harness();
     edit("local");
     controller.schedule(getCurrent);
     setRemote("remote");
@@ -119,7 +128,7 @@ describe("transactional draft persistence", () => {
     controller.schedule(getCurrent);
     expect(await controller.flush()).toBe(false);
     expect([...recovery.values()]).toEqual(["local after conflict"]);
-    expect(await controller.overwrite()).toBe(true);
+    expect(await controller.overwrite(review())).toBe(true);
     expect(stored().snapshot.markdownDraft).toBe("local after conflict");
     expect(recovery.get("remote")).toBe("remote");
   });
@@ -137,18 +146,36 @@ describe("transactional draft persistence", () => {
   });
 
   it("keeps the first recovery record when the same tab resolves and hits another conflict", async () => {
-    const { controller, edit, getCurrent, setRemote, recovery } = harness();
+    const { controller, edit, getCurrent, setRemote, recovery, review } = harness();
     edit("first conflict");
     controller.schedule(getCurrent);
     setRemote("first remote");
     expect(await controller.flush()).toBe(false);
-    expect(await controller.overwrite()).toBe(true);
+    expect(await controller.overwrite(review())).toBe(true);
 
     edit("second conflict");
     controller.schedule(getCurrent);
     setRemote("second remote");
     expect(await controller.flush()).toBe(false);
     expect([...recovery.values()]).toEqual(["first conflict", "first remote", "second conflict"]);
+  });
+
+  it("writes only the compared revision and rejects edits made after opening the comparison", async () => {
+    const { controller, edit, getCurrent, setRemote, stored, save, review } = harness();
+    edit("local");
+    controller.schedule(getCurrent);
+    setRemote("reviewed");
+    expect(await controller.flush()).toBe(false);
+    const first = review();
+    setRemote("newest");
+    expect(await controller.overwrite(first)).toBe(false);
+    expect(save.mock.calls.at(-1)?.[1]).toBe(first.revision);
+    expect(stored().snapshot.markdownDraft).toBe("newest");
+    const latest = review();
+    const writes = save.mock.calls.length;
+    edit("edited after review");
+    expect(await controller.overwrite(latest)).toBe(false);
+    expect(save.mock.calls).toHaveLength(writes);
   });
 
   it("shows quota errors without advancing the saved revision and retries the latest draft", async () => {

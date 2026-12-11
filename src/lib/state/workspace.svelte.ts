@@ -115,6 +115,7 @@ import {
 } from "#lib/editor/writing-templates.ts";
 import {
   createDraftRepository,
+  draftTitle,
   draftWorkspaceSignalKey,
   type DraftListItem,
   type DraftRepository,
@@ -123,6 +124,14 @@ import {
 import { pendingDraftExits, stageDraftExit } from "#lib/editor/draft-exit.ts";
 import { EditorState } from "@tiptap/pm/state";
 import { createDraftFile, readDraftFile } from "#lib/editor/draft-file.ts";
+import { downloadTextFile } from "#lib/dc/download-file.ts";
+import {
+  createWorkspaceBackup,
+  planPresetRestore,
+  readWorkspaceBackup,
+  type BackupContents,
+  type BackupSelection,
+} from "#lib/editor/workspace-backup.ts";
 import {
   prepareMarkdownImportDocument,
   type MarkdownApplyMode,
@@ -230,6 +239,7 @@ import {
   createPresetSnapshot,
   deletePresetSnapshot,
   readPresetSnapshots,
+  readPresetSnapshotsForUpdate,
   renamePresetSnapshot,
   writePresetSnapshots,
   type PresetSnapshot,
@@ -257,6 +267,9 @@ import {
 import {
   createDraftPersistenceController,
   draftFingerprint,
+  type DraftConflictAction,
+  type DraftConflictReview,
+  type DraftConflictToken,
   type DraftSaveState,
 } from "#lib/state/draft-persistence.ts";
 import { createDraftHistoryController, draftHistoryFingerprint } from "#lib/state/draft-history.ts";
@@ -815,12 +828,7 @@ export function createWorkspaceState() {
   function exportDraftFile() {
     try {
       const file = createDraftFile(documentJson, currentDraftPreferences(), markdownDraft);
-      const url = URL.createObjectURL(new Blob([file.content], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = file.filename;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadTextFile(file.filename, file.content, "application/json");
       return { error: false, message: "초안 파일 저장을 시작했습니다." };
     } catch (error) {
       return {
@@ -828,6 +836,116 @@ export function createWorkspaceState() {
         message: error instanceof Error ? error.message : "파일을 저장하지 못했습니다.",
       };
     }
+  }
+
+  async function loadBackupHistory(id: string) {
+    if (!draftRepository) throw new Error("초안 저장소를 열지 못했습니다.");
+    return (await draftRepository.history(id)).map((snapshot) => ({
+      id: snapshot.id,
+      name: draftHistoryName(snapshot),
+      updatedAt: snapshot.updatedAt,
+    }));
+  }
+
+  async function exportWorkspaceBackup(selection: BackupSelection, signal: AbortSignal) {
+    const repository = draftRepository;
+    if (selection.drafts.length && !repository) throw new Error("초안 저장소를 열지 못했습니다.");
+    if (
+      selection.drafts.some(({ id }) => id === activeDraftId) &&
+      !(await draftPersistence.flush())
+    )
+      throw new Error(
+        "현재 글을 저장하지 못했습니다. 충돌을 해결하거나 이 글을 단일 초안 파일로 저장해 주세요.",
+      );
+    const drafts = selection.drafts.length
+      ? await repository!.readBackupDrafts(selection.drafts)
+      : [];
+    signal.throwIfAborted();
+    const storage = draftStorage();
+    const availablePresets =
+      selection.presetIds.length && storage ? readPresetSnapshotsForUpdate(storage, true) : [];
+    const selected = new Set(selection.presetIds);
+    const chosenPresets = availablePresets?.filter(({ id }) => selected.has(id));
+    if (!chosenPresets || chosenPresets.length !== selected.size)
+      throw new Error("선택한 프리셋이 바뀌었거나 읽을 수 없습니다. 목록을 다시 확인해 주세요.");
+    const backup = createWorkspaceBackup({ drafts, presets: chosenPresets });
+    downloadTextFile(backup.filename, backup.content, "application/json");
+  }
+
+  async function reviewWorkspaceBackup(file: File, signal: AbortSignal) {
+    const current = editor;
+    if (!current || current.isDestroyed) throw new Error("편집기를 연 뒤 다시 시도해 주세요.");
+    const contents = await readWorkspaceBackup(file, current.schema);
+    signal.throwIfAborted();
+    const repository = draftRepository;
+    if (contents.drafts.length && !repository)
+      throw new Error("새 초안을 저장할 브라우저 저장소를 열지 못했습니다.");
+    const draftDuplicates = contents.drafts.length
+      ? (await repository!.inspectBackup(contents.drafts)).duplicates
+      : [];
+    signal.throwIfAborted();
+    const storage = draftStorage();
+    const existing = storage && readPresetSnapshotsForUpdate(storage, true);
+    const presets = existing && planPresetRestore(contents.presets, existing);
+    return {
+      contents,
+      draftDuplicates,
+      presetDuplicates: presets ? presets.existingDuplicates : [],
+      presetCapacity: presets ? presets.remaining : undefined,
+    };
+  }
+
+  function preparePresetBackupRestore(selected: BackupContents["presets"]) {
+    const storage = draftStorage();
+    const existing = storage && readPresetSnapshotsForUpdate(storage, true);
+    if (!storage || !existing) throw new Error("프리셋 저장소를 읽지 못했습니다.");
+    const plan = planPresetRestore(selected, existing);
+    if (plan.additions.length > plan.remaining)
+      throw new Error(
+        `프리셋을 ${plan.remaining}개 더 저장할 수 있습니다. 복원할 프리셋을 줄여 주세요.`,
+      );
+    return { ...plan, storage, existing };
+  }
+
+  async function restoreWorkspaceBackup(contents: BackupContents) {
+    const repository = draftRepository;
+    if (contents.drafts.length && !repository)
+      throw new Error("새 초안을 저장할 브라우저 저장소를 열지 못했습니다.");
+    if (contents.presets.length) preparePresetBackupRestore(contents.presets);
+    const drafts = contents.drafts.length
+      ? await repository!.restoreBackup(contents.drafts)
+      : { added: [], duplicates: [] };
+    if (drafts.added.length) {
+      announceDraftChange(drafts.added[0].id, "draft");
+      void refreshDraftList();
+    }
+    let presetCount = 0;
+    let presetDuplicates = 0;
+    let presetError = "";
+    if (contents.presets.length) {
+      try {
+        // The draft transaction can yield to another tab. Re-plan against the latest presets.
+        const plan = preparePresetBackupRestore(contents.presets);
+        if (
+          plan.additions.length &&
+          !writePresetSnapshots(plan.storage, [...plan.additions, ...plan.existing])
+        )
+          throw new Error(
+            "프리셋을 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.",
+          );
+        presetCount = plan.additions.length;
+        presetDuplicates = plan.duplicates.length;
+        presetController.refresh();
+      } catch (error) {
+        presetError = error instanceof Error ? error.message : "프리셋을 저장하지 못했습니다.";
+      }
+    }
+    return {
+      drafts: drafts.added.length,
+      presets: presetCount,
+      duplicates: drafts.duplicates.length + presetDuplicates,
+      presetError,
+    };
   }
 
   async function importDraftFile(file: File, signal?: AbortSignal) {
@@ -1857,49 +1975,85 @@ export function createWorkspaceState() {
     }
   }
 
-  async function loadOtherTabDraft() {
+  const conflictChangedMessage =
+    "비교한 뒤 글이나 저장 리비전이 바뀌었습니다. 최신본을 다시 비교해 주세요.";
+
+  function isCurrentConflict(review: DraftConflictToken) {
+    return (
+      activeDraftId === review.id &&
+      draftSaveState === "conflict" &&
+      draftFingerprint(currentDraftData()) === review.localFingerprint
+    );
+  }
+
+  async function readDraftConflictReview(): Promise<DraftConflictReview> {
     const id = activeDraftId;
-    if (!draftRepository || !id || !editor || draftSaveState !== "conflict") return;
-    const fingerprint = currentDraftHistoryFingerprint();
-    if (!(await checkpointCurrentDraftBeforeReplacement())) return;
+    if (!id || !draftRepository || draftSaveState !== "conflict" || draftSwitching)
+      throw new Error("현재 비교할 저장 충돌이 없습니다.");
+    const local = currentDraftData();
+    const localFingerprint = draftFingerprint(local);
+    const remote = await draftRepository.read(id);
+    if (!remote) throw new Error("다른 탭의 글을 읽을 수 없습니다.");
+    const token = { id, revision: remote.entry.revision, localFingerprint };
+    if (!isCurrentConflict(token)) throw new Error(conflictChangedMessage);
+    const other = validateStoredDocument(remote.snapshot.document) ? remote.snapshot : undefined;
+    return { token, local, other, archived: remote.entry.archived };
+  }
+
+  async function resolveDraftConflict(action: DraftConflictAction, review: DraftConflictToken) {
+    const repository = draftRepository;
+    if (!repository || !editor || draftSwitching || !isCurrentConflict(review))
+      return conflictChangedMessage;
     try {
-      const remote = await draftRepository.read(id);
+      const latest = await repository.read(review.id);
+      if (!latest || latest.entry.revision !== review.revision || !isCurrentConflict(review))
+        return conflictChangedMessage;
+      if (latest.entry.archived && action !== "split")
+        return "다른 탭에서 이 글을 보관했습니다. 내 글을 새 초안으로 저장할 수 있습니다.";
+      if (action !== "split" && !validateStoredDocument(latest.snapshot.document))
+        return "다른 탭의 글을 열 수 없습니다. 내 글을 새 초안으로 저장할 수 있습니다.";
+
+      if (action === "overwrite") {
+        return (await draftPersistence.overwrite(review))
+          ? ""
+          : "다른 탭의 글을 덮어쓰지 못했습니다. 최신본을 다시 비교해 주세요.";
+      }
+      if (action === "split") {
+        const opened = await changeOpenDraft(async (target) => {
+          if (!isCurrentConflict(review)) return;
+          const { document, preferences, markdownDraft } = currentDraftData();
+          const view = await target.create(
+            createDraftSnapshot(document, preferences, markdownDraft),
+            review,
+          );
+          announceDraftChange(view.entry.id, "draft");
+          return view;
+        }, true);
+        return opened ? "" : "새 초안을 열지 못했습니다. 최신본을 다시 비교해 주세요.";
+      }
+
+      if (!(await checkpointCurrentDraftBeforeReplacement()))
+        return "내 글을 초안 기록에 보관하지 못했습니다.";
+      const remote = await repository.read(review.id);
       if (
         !remote ||
-        activeDraftId !== id ||
-        fingerprint !== currentDraftHistoryFingerprint() ||
-        !validateStoredDocument(remote.snapshot.document)
+        remote.entry.archived ||
+        remote.entry.revision !== review.revision ||
+        draftSwitching ||
+        !isCurrentConflict(review)
       )
-        return;
-      if (remote.entry.archived) {
-        storageLoadError =
-          "다른 탭에서 이 글을 보관했습니다. 복구 기록이나 초안 파일로 편집본을 보관할 수 있습니다.";
-        return;
-      }
+        return conflictChangedMessage;
+      if (!validateStoredDocument(remote.snapshot.document))
+        return "다른 탭의 글을 열 수 없습니다.";
       draftPersistence.accept(remote);
       replaceEditorDocument(remote.snapshot.document, remote.snapshot.preferences);
       markdownDraft = remote.snapshot.markdownDraft ?? "";
       resetMarkdownImportState();
       cancelLlmGeneration();
+      return "";
     } catch {
-      storageLoadError = "다른 탭의 글을 불러오지 못했습니다.";
+      return "충돌 조치를 완료하지 못했습니다. 최신본을 다시 비교해 주세요.";
     }
-  }
-
-  function overwriteOtherTabDraft() {
-    void draftPersistence.overwrite();
-  }
-
-  async function saveConflictAsDraft() {
-    if (draftSaveState !== "conflict") return;
-    await changeOpenDraft(async (repository) => {
-      const { document, preferences, markdownDraft } = currentDraftData();
-      const view = await repository.create(
-        createDraftSnapshot(document, preferences, markdownDraft),
-      );
-      announceDraftChange(view.entry.id, "draft");
-      return view;
-    }, true);
   }
 
   function normalizeBlockLabel(value: unknown) {
@@ -3964,9 +4118,8 @@ export function createWorkspaceState() {
     },
     setSelectedBlockAppearance,
     insertPaletteBlock,
-    loadOtherTabDraft,
-    overwriteOtherTabDraft,
-    saveConflictAsDraft,
+    readDraftConflictReview,
+    resolveDraftConflict,
     get draftSaveState() {
       return draftSaveState;
     },
@@ -3986,6 +4139,11 @@ export function createWorkspaceState() {
     downloadInvalidDraft,
     exportDraftFile,
     importDraftFile,
+    loadBackupHistory,
+    exportWorkspaceBackup,
+    reviewWorkspaceBackup,
+    restoreWorkspaceBackup,
+    draftTitle,
     resumeDraftSaving,
     get editorHost() {
       return editorHost;

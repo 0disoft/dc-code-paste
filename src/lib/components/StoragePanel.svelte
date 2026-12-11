@@ -1,5 +1,6 @@
 <script lang="ts">
     import DraftFileSection from "./DraftFileSection.svelte";
+    import WorkspaceBackupSection from "./WorkspaceBackupSection.svelte";
     import DraftCollection from "./DraftCollection.svelte";
     import History from "@lucide/svelte/icons/rotate-ccw-clock";
     import Pencil from "@lucide/svelte/icons/pencil";
@@ -123,6 +124,7 @@
     </button>
     <DraftCollection />
     <DraftFileSection />
+    <WorkspaceBackupSection />
     {#if loadError}<p class="ui-hint is-error" role="alert">{loadError}</p>{/if}
     <section class="preset-panel" aria-label="프리셋">
         <div class="preset-save">

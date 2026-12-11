@@ -8,6 +8,14 @@ import type { PendingDraftExit } from "#lib/editor/draft-exit.ts";
 
 export type DraftSaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
 export type DraftData = Pick<DraftSnapshot, "document" | "preferences" | "markdownDraft">;
+export type DraftConflictToken = { id: string; revision: number; localFingerprint: string };
+export type DraftConflictReview = {
+  token: DraftConflictToken;
+  local: DraftData;
+  other?: DraftSnapshot;
+  archived: boolean;
+};
+export type DraftConflictAction = "load" | "overwrite" | "split";
 
 type DraftPersistenceOptions = {
   debounceMs: number;
@@ -55,7 +63,7 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
     publish("saved");
   }
 
-  function enqueue(read: () => DraftData, overwrite?: DraftRecord, remote?: DraftRecord) {
+  function enqueue(read: () => DraftData, overwrite?: DraftConflictToken, remote?: DraftRecord) {
     const forSession = session;
     const forGeneration = generation;
     const run = pending.then(async () => {
@@ -68,6 +76,13 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
       const draftId = current.entry.id;
       const data = read();
       const fingerprint = draftFingerprint(data);
+      if (
+        overwrite &&
+        (state !== "conflict" ||
+          draftId !== overwrite.id ||
+          fingerprint !== overwrite.localFingerprint)
+      )
+        return false;
       const remoteChanged = remote && remote.entry.revision > current.entry.revision;
       if (!overwrite && remote && !remoteChanged) return state !== "conflict";
       if (
@@ -99,7 +114,7 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
         recoveryId ??= `conflict-${createSnapshotId()}`;
         const result = await repository.save(
           draftId,
-          overwrite?.entry.revision ?? current.entry.revision,
+          overwrite?.revision ?? current.entry.revision,
           snapshot,
           recoveryId,
           Boolean(overwrite),
@@ -160,15 +175,11 @@ export function createDraftPersistenceController(options: DraftPersistenceOption
     }
   }
 
-  async function overwrite() {
-    const draftId = current?.entry.id;
-    if (!draftId || disposed || state !== "conflict") return false;
-    const remote = await options
-      .getRepository()
-      ?.read(draftId)
-      .catch(() => undefined);
-    if (!remote || remote.entry.archived || current?.entry.id !== draftId) return false;
-    return enqueue(options.getCurrent, remote);
+  function overwrite(review: DraftConflictToken) {
+    if (disposed || current?.entry.id !== review.id || state !== "conflict")
+      return Promise.resolve(false);
+    // The repository checks this exact reviewed revision in the write transaction.
+    return enqueue(options.getCurrent, review);
   }
 
   function dispose() {

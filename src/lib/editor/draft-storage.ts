@@ -290,7 +290,7 @@ export function normalizeDraftSnapshot(value: unknown): DraftSnapshot | undefine
   };
 }
 
-function normalizeDraftHistorySnapshot(value: unknown): DraftHistorySnapshot | undefined {
+export function normalizeDraftHistorySnapshot(value: unknown): DraftHistorySnapshot | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.createdAt !== "string") {
     return undefined;
   }
@@ -309,6 +309,7 @@ function normalizeDraftHistorySnapshot(value: unknown): DraftHistorySnapshot | u
     createdAt: value.createdAt,
     kind: value.kind === "automatic" && !name ? "automatic" : "manual",
     ...(name ? { name } : {}),
+    ...(value.recovery === true ? { recovery: true } : {}),
   };
 }
 

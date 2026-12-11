@@ -89,6 +89,7 @@ test("dismisses only the legacy warning and preserves a newer draft saved by ano
   await page.getByRole("button", { name: "새 초안 저장 시작", exact: true }).click();
   await expect(page.locator(".topbar-status")).toContainText("저장 충돌");
   expect(JSON.stringify(await readActiveDraft(page))).toContain("다른 탭의 최신 초안");
+  await page.getByRole("button", { name: "저장 충돌 비교", exact: true }).click();
   await page.getByRole("button", { name: "다른 탭 초안 불러오기", exact: true }).click();
   await expect(page.locator(".article-editor")).toContainText("다른 탭의 최신 초안");
   await expect(page.locator(".topbar-status")).toContainText("저장됨");

@@ -305,10 +305,11 @@ test("uses a revision check to keep both tabs' drafts when they save at once", a
   await seedLegacy(page);
   await page.goto("./");
   await ready(page);
+  await page.getByRole("button", { name: "Markdown 가져오기", exact: true }).click();
   const other = await context.newPage();
   await other.goto("./");
   await ready(other);
-  await Promise.all([openTool(page, "Markdown"), openTool(other, "Markdown")]);
+  await other.getByRole("button", { name: "Markdown 가져오기", exact: true }).click();
   await Promise.all([
     page.getByLabel("Markdown 원문").fill("동시 저장 A"),
     other.getByLabel("Markdown 원문").fill("동시 저장 B"),
@@ -329,6 +330,8 @@ test("uses a revision check to keep both tabs' drafts when they save at once", a
   expect((await readActiveDraft(page))?.markdownDraft).toBe(winner);
 
   const losingTab = winner === "동시 저장 A" ? other : page;
+  await losingTab.bringToFront();
+  await losingTab.getByRole("button", { name: "저장 충돌 비교", exact: true }).click();
   await losingTab.getByRole("button", { name: "내 글을 새 초안으로 저장", exact: true }).click();
   await expect.poll(async () => (await readActiveDraft(losingTab))?.markdownDraft).toBe(loser);
   expect(await readWorkspaceRecord(losingTab, "content", "initial")).toMatchObject({

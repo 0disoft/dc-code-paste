@@ -118,27 +118,42 @@ test("detects working-text-only tab conflicts and preserves the local buffer in 
 }) => {
   await page.goto("./");
   await ready(page);
-  await openTool(page, "Markdown");
+  const markdownButton = page.getByRole("button", { name: "Markdown 가져오기", exact: true });
+  await markdownButton.click();
   await page.getByLabel("Markdown 원문").fill("# LOCAL_WORKING_BUFFER");
   await expect.poll(() => storedMarkdown(page)).toBe("# LOCAL_WORKING_BUFFER");
   const other = await context.newPage();
   await other.goto("./");
   await ready(other);
-  await openTool(other, "Markdown");
+  await other.getByRole("button", { name: "Markdown 가져오기", exact: true }).click();
   await expect(other.getByLabel("Markdown 원문")).toHaveValue("# LOCAL_WORKING_BUFFER");
   await other.getByLabel("Markdown 원문").fill("# REMOTE_WORKING_BUFFER");
   await expect.poll(() => storedMarkdown(other)).toBe("# REMOTE_WORKING_BUFFER");
+  await page.bringToFront();
   await expect(
     page.getByRole("alert").getByText("다른 탭에서 초안이 변경됐습니다 · 자동 저장 중지"),
   ).toBeVisible();
   await expect(page.getByLabel("Markdown 원문")).toHaveValue("# LOCAL_WORKING_BUFFER");
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
   expect(await storedMarkdown(page)).toBe("# REMOTE_WORKING_BUFFER");
-  await page.getByRole("button", { name: "다른 탭 초안 불러오기", exact: true }).click();
-  await openTool(page, "Markdown");
-  await expect(page.getByLabel("Markdown 원문")).toHaveValue("# REMOTE_WORKING_BUFFER");
+  await page.getByRole("button", { name: "저장 충돌 비교", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "저장 충돌 비교", exact: true });
+  const working = comparison.getByRole("region", { name: "미적용 Markdown 비교" });
+  await expect(working).toContainText("# LOCAL_WORKING_BUFFER");
+  await expect(working).toContainText("# REMOTE_WORKING_BUFFER");
+  await other.bringToFront();
+  await other.getByLabel("Markdown 원문").fill("# LATER_WORKING_BUFFER");
+  await expect.poll(() => storedMarkdown(other)).toBe("# LATER_WORKING_BUFFER");
+  await page.bringToFront();
+  await comparison.getByRole("button", { name: "이 탭 내용으로 저장", exact: true }).click();
+  await expect(comparison.getByRole("alert")).toContainText("리비전이 바뀌었습니다");
+  expect(await storedMarkdown(page)).toBe("# LATER_WORKING_BUFFER");
+  await comparison.getByRole("button", { name: "최신본 다시 비교", exact: true }).click();
+  await expect(working).toContainText("# LATER_WORKING_BUFFER");
+  await comparison.getByRole("button", { name: "다른 탭 초안 불러오기", exact: true }).click();
+  await markdownButton.click();
+  await expect(page.getByLabel("Markdown 원문")).toHaveValue("# LATER_WORKING_BUFFER");
   expect(await readWorkspaceRaw(page, "history")).toContain("LOCAL_WORKING_BUFFER");
-  await other.close();
 });
 
 test("includes working text in file backups and restores it with files and recovery points", async ({
