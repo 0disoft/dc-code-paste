@@ -454,7 +454,14 @@ export function createDraftRepository(factory: IDBFactory, legacyStorage?: Stora
 
   function recover(id: string, expected: number, snapshot: DraftSnapshot, recoveryId: string) {
     return readwrite(stores, async (tx) => {
-      const { saved } = await saveInTransaction(tx, id, expected, snapshot, recoveryId);
+      const meta = tx.objectStore("meta");
+      const key = ["exit-replay", id, recoveryId, expected, snapshot.updatedAt];
+      const processed = await result<boolean | undefined>(meta.get(key));
+      let saved: boolean | undefined;
+      if (!processed) {
+        ({ saved } = await saveInTransaction(tx, id, expected, snapshot, recoveryId));
+        meta.put(true, key);
+      }
       const view = await readView(tx, id);
       if (!view) throw new Error("Recovered draft could not be read.");
       return { saved, view };

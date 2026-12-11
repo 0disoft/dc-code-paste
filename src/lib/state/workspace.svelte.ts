@@ -1090,7 +1090,7 @@ export function createWorkspaceState() {
         latest = result.view;
         record.clear();
         pending = undefined;
-        announceDraftChange(id, result.saved ? "draft" : "history");
+        if (result.saved !== undefined) announceDraftChange(id, result.saved ? "draft" : "history");
       } catch {
         if (!latest.entry.archived && latest.entry.revision === revision) pending = snapshot;
         storageLoadError =

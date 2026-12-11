@@ -57,6 +57,10 @@ async function replaceWithMarkdown(page: Page, value: string) {
   await expect(page.locator(".article-editor")).toContainText(value.slice(2));
 }
 
+async function waitForDraftSave(page: Page) {
+  await expect(page.locator(".topbar-status")).toHaveAttribute("title", /^이 브라우저에 저장됨/);
+}
+
 async function seedLegacy(page: Page, abort = false) {
   const legacy = snapshot("기존 글");
   await page.addInitScript(
@@ -361,6 +365,7 @@ test("keeps the exit journal when reading the recovered draft aborts its transac
   await expect
     .poll(async () => JSON.stringify(await readActiveDraft(page)))
     .toContain("복구 전 저장본");
+  await waitForDraftSave(page);
   const { revision } = (await readWorkspaceRecord(page, "drafts", "initial")) as {
     revision: number;
   };
@@ -419,6 +424,7 @@ test("does not save a recovered draft twice when exit journal cleanup fails", as
   await expect
     .poll(async () => JSON.stringify(await readActiveDraft(page)))
     .toContain("복구 전 저장본");
+  await waitForDraftSave(page);
   const persisted = await readActiveDraft(page);
   const { revision } = (await readWorkspaceRecord(page, "drafts", "initial")) as {
     revision: number;
@@ -454,12 +460,21 @@ test("does not save a recovered draft twice when exit journal cleanup fails", as
   });
   expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).not.toBeNull();
 
+  const editedDraft = "# 복구 후 새로 저장한 원고";
+  await openTool(page, "Markdown");
+  await page.getByLabel("Markdown 원문").fill(editedDraft);
+  await expect
+    .poll(() => readWorkspaceRecord(page, "drafts", "initial"))
+    .toMatchObject({ revision: revision + 2 });
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(editedDraft);
+  await waitForDraftSave(page);
+
   await page.evaluate(() => sessionStorage.setItem("allow-exit-cleanup", "yes"));
   await page.reload();
   await ready(page);
-  expect((await readActiveDraft(page))?.markdownDraft).toBe(markdownDraft);
+  expect((await readActiveDraft(page))?.markdownDraft).toBe(editedDraft);
   expect(await readWorkspaceRecord(page, "drafts", "initial")).toMatchObject({
-    revision: revision + 1,
+    revision: revision + 2,
   });
   expect(await readDraftHistory(page)).toEqual(historyBefore);
   expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
