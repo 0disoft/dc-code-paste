@@ -1,5 +1,7 @@
 <script lang="ts">
     import { onMount, setContext, tick, untrack } from "svelte";
+    import { dev } from "$app/env";
+    import { resolve } from "$app/paths";
     import type { PaletteBlockKind } from "#lib/editor/block-inspector.ts";
     import type { ReadingPassage } from "#lib/editor/reading-path.ts";
     import type { EmphasisPassage } from "#lib/editor/emphasis-review.ts";
@@ -23,8 +25,53 @@
     import { relationFreeDocument } from "#lib/editor/relation-free-document.ts";
     import type { MarkdownApplyMode } from "#lib/editor/markdown-import-validation.ts";
     import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
+    import { activateOfflineUpdate, observeOfflineApp } from "#lib/state/offline-app.ts";
 
     const workspace = createWorkspaceState();
+    let offlineReady = $state(false);
+    let offline = $state(false);
+    let waitingUpdate = $state<ServiceWorker | null>(null);
+    let applyingUpdate = $state(false);
+    let updateError = $state("");
+
+    onMount(() => {
+        if (dev) return;
+        const events = new AbortController();
+        const updateConnection = () => { offline = !navigator.onLine; };
+        updateConnection();
+        for (const type of ["online", "offline"]) {
+            window.addEventListener(type, updateConnection, { signal: events.signal });
+        }
+        const root = new URL(resolve("/"), location.href);
+        const stop = observeOfflineApp(new URL("service-worker.js", root), (ready, worker) => {
+            offlineReady = ready;
+            waitingUpdate = worker;
+        });
+        return () => { stop(); events.abort(); };
+    });
+
+    async function applyAppUpdate() {
+        const worker = waitingUpdate;
+        if (!worker || applyingUpdate) return;
+        applyingUpdate = true;
+        updateError = "";
+        try {
+            await tick();
+            if (!(await workspace.saveBeforeAppUpdate())) {
+                updateError = "초안을 저장한 뒤 다시 시도해 주세요.";
+            } else {
+                await activateOfflineUpdate(worker);
+                if (await workspace.saveBeforeAppUpdate()) {
+                    location.reload();
+                    return;
+                }
+                updateError = "초안이 바뀌었습니다. 저장한 뒤 페이지를 다시 열어 주세요.";
+            }
+        } catch {
+            updateError = "업데이트를 적용하지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+        }
+        applyingUpdate = false;
+    }
 
     let leftRailOpen = $state(false);
     let rightRailOpen = $state(false);
@@ -491,7 +538,7 @@
 
 <svelte:window onkeydown={handleWindowKeydown} onkeydowncapture={handleMarkdownEscape} />
 
-<div class="app-shell" class:is-focused={presentation.focused || presentation.reading}>
+<div class="app-shell" class:is-focused={presentation.focused || presentation.reading} inert={applyingUpdate}>
     <TopBar
         view={presentation.active}
         onSelectView={selectWorkspaceView}
@@ -517,6 +564,21 @@
         <div class="draft-recovery-banner" role="alert">{newArticleError}</div>
     {/if}
 
+    {#if offline || waitingUpdate || applyingUpdate || updateError}
+        <div class="offline-banner">
+            <span role="status">
+                {#if applyingUpdate}초안 저장 및 업데이트 중…
+                {:else if waitingUpdate}새 버전을 사용할 수 있습니다.
+                {:else if offline && offlineReady}오프라인 편집 중 · 일부 코드에는 기본 서식이 적용됩니다.
+                {:else if offline}오프라인 · 이 브라우저에서 오프라인 편집을 준비하지 못했습니다.
+                {/if}
+            </span>
+            {#if waitingUpdate}
+                <button class="ui-btn ui-btn--outline" type="button" disabled={applyingUpdate || workspace.editorMountState !== "ready"} onclick={applyAppUpdate}>저장 후 업데이트</button>
+            {/if}
+            {#if updateError}<span role="alert">{updateError}</span>{/if}
+        </div>
+    {/if}
     {#if drawerMode && (leftRailOpen || rightRailOpen)}
         <button
             class="rail-backdrop"
@@ -691,6 +753,16 @@
 </div>
 
 <style>
+    .offline-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 16px;
+        background: var(--panel-2);
+        font-size: 0.84rem;
+    }
+
     .draft-recovery-banner {
         display: flex;
         flex-wrap: wrap;

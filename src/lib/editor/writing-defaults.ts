@@ -1,7 +1,32 @@
+import { defaultDcExportStructure } from "#lib/dc/export/options.ts";
+import { defaultProseFontFamily } from "#lib/dc/font-stacks.ts";
+import { defaultLanguage } from "#lib/highlighter/catalog.ts";
 import type { DraftPreferences } from "./draft-storage.ts";
 import type { ReadingLayout } from "./reading-layout.ts";
 
+export const defaultWritingPreferences = {
+  language: defaultLanguage,
+  theme: "github-light",
+  bodyFontFamily: defaultProseFontFamily,
+  bodyFontSize: "18px",
+  selectionFontFamily: defaultProseFontFamily,
+  selectionFontSize: "18px",
+  codeFontSize: "15px",
+  showLineNumbers: false,
+  documentTheme: "cleanEditorial",
+  readingLayout: "balanced",
+  structure: defaultDcExportStructure,
+} satisfies DraftPreferences;
 export const writingDefaultsStorageKey = "dc-code-paste:writing-defaults:v1";
+export const writingCodeFontSizes: readonly string[] = [
+  "12px",
+  "13px",
+  "14px",
+  "15px",
+  "16px",
+  "17px",
+  "18px",
+];
 export const writingBodyFontSizes: readonly string[] = [
   "14px",
   "15px",

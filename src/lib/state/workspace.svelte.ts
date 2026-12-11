@@ -78,10 +78,12 @@ import { copyDcHtml, copyPlainText } from "#lib/dc/clipboard.ts";
 import { exportDocumentToPlainText } from "#lib/dc/export-plain-text.ts";
 import {
   clearWritingDefaults,
+  defaultWritingPreferences,
   normalizeWritingAppearance,
   readWritingDefaults,
   writeWritingDefaults,
   writingBodyFontSizes,
+  writingCodeFontSizes,
   writingDefaultsStorageKey,
   type WritingAppearance,
 } from "#lib/editor/writing-defaults.ts";
@@ -282,13 +284,13 @@ export function createWorkspaceState() {
 
   let selectionFontFamily = $state<string>(defaultProseFontFamily);
 
-  const defaultBodyFontSize = "18px";
+  const defaultBodyFontSize = defaultWritingPreferences.bodyFontSize;
 
-  const defaultCodeFontSize = "15px";
+  const defaultCodeFontSize = defaultWritingPreferences.codeFontSize;
 
   const bodySizes = writingBodyFontSizes;
 
-  const codeSizes = ["12px", "13px", "14px", "15px", "16px", "17px", "18px"];
+  const codeSizes = writingCodeFontSizes;
 
   const emptyDocument: JSONContent = {
     type: "doc",
@@ -1279,17 +1281,15 @@ export function createWorkspaceState() {
 
   function defaultDraftPreferences(): DraftPreferences {
     return {
-      language: defaultLanguage,
-      theme: "github-light",
+      ...defaultWritingPreferences,
       bodyFontFamily: rememberedWritingAppearance?.bodyFontFamily ?? defaultProseFontFamily,
       bodyFontSize: rememberedWritingAppearance?.bodyFontSize ?? defaultBodyFontSize,
       selectionFontFamily: rememberedWritingAppearance?.bodyFontFamily ?? defaultProseFontFamily,
       selectionFontSize: rememberedWritingAppearance?.bodyFontSize ?? defaultBodyFontSize,
-      codeFontSize: defaultCodeFontSize,
-      showLineNumbers: false,
-      documentTheme: rememberedWritingAppearance?.documentTheme ?? "cleanEditorial",
-      readingLayout: rememberedWritingAppearance?.readingLayout ?? "balanced",
-      structure: defaultDcExportStructure,
+      documentTheme:
+        rememberedWritingAppearance?.documentTheme ?? defaultWritingPreferences.documentTheme,
+      readingLayout:
+        rememberedWritingAppearance?.readingLayout ?? defaultWritingPreferences.readingLayout,
     };
   }
 
@@ -2016,6 +2016,26 @@ export function createWorkspaceState() {
 
   function flushScheduledDraftPersist() {
     return draftPersistence.flush();
+  }
+
+  async function saveBeforeAppUpdate() {
+    if (
+      !editor ||
+      !activeDraftId ||
+      !canPersistDraft ||
+      draftSwitching ||
+      markdownApplying ||
+      aiCandidateBusy
+    )
+      return false;
+    const draftId = activeDraftId;
+    const fingerprint = draftFingerprint(currentDraftData());
+    return (
+      (await flushScheduledDraftPersist()) &&
+      draftId === activeDraftId &&
+      draftSaveState === "saved" &&
+      fingerprint === draftFingerprint(currentDraftData())
+    );
   }
 
   async function retryDraftSave() {
@@ -4708,6 +4728,7 @@ export function createWorkspaceState() {
     },
     draftStorage,
     defaultDraftPreferences,
+    saveBeforeAppUpdate,
     currentDraftPreferences,
     cloneSerializableValue,
     cloneDocumentContent,

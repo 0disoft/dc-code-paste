@@ -1,6 +1,6 @@
 {
   "name": "dc-code-paste",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "type": "module",
   "imports": {
@@ -11,10 +11,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "typecheck:go": "svelte-kit sync && tsc --noEmit -p tsconfig.json --checkers 2",
+    "typecheck:go": "svelte-kit sync && tsc --noEmit -p tsconfig.json --checkers 2 && tsc --noEmit -p src/service-worker/tsconfig.json --checkers 2",
     "test": "vitest",
     "test:e2e": "playwright test",
     "test:pages": "playwright test --config playwright.pages.config.ts",
+    "markdown:html": "bun scripts/markdown-to-dc.ts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",

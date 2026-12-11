@@ -1,7 +1,7 @@
 {
   "extends": "$app/tsconfig",
-  "include": ["src", "tests", "*.ts", "*.js"],
-  "exclude": ["node_modules", ".svelte-kit", "build"],
+  "include": ["src", "scripts", "tests", "*.ts", "*.js"],
+  "exclude": ["node_modules", ".svelte-kit", "build", "src/service-worker"],
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,

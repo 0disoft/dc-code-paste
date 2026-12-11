@@ -293,16 +293,26 @@ function mergeLineDecorations(
 export async function highlightForDcHtml(code: string, options: HighlightOptions): Promise<string> {
   const highlighter = await getHighlighter();
   const shikiLanguage = shikiLanguageFor(options.language);
-  const sourceCode = code || " ";
-  await Promise.all([
+  const sourceCode = (code || " ").replace(/\r\n?/g, "\n");
+  const loaded = await Promise.all([
     loadLanguage(highlighter, options.language),
     loadTheme(highlighter, options.theme),
-  ]);
+  ]).then(
+    () => true,
+    (error: unknown) => {
+      // A browser without a cached grammar or theme can still render the source.
+      if (typeof window !== "undefined" && navigator.onLine === false) return false;
+      throw error;
+    },
+  );
 
-  const highlighted = highlighter.codeToTokens(sourceCode, {
-    lang: shikiLanguage,
-    theme: options.theme,
-  });
+  const highlighted = loaded
+    ? highlighter.codeToTokens(sourceCode, {
+        lang: shikiLanguage,
+        theme: options.theme,
+      })
+    : undefined;
+  const light = isLightTheme(options.theme);
   const diffDecorations =
     shikiLanguage === "diff" ? diffLineDecorations(sourceCode, options.theme) : undefined;
   const changedLines = changedLineDecorations(
@@ -318,9 +328,9 @@ export async function highlightForDcHtml(code: string, options: HighlightOptions
   );
 
   return renderDcHtml({
-    lines: highlighted.tokens,
-    background: highlighted.bg ?? "oklch(18.22% 0.017 258.21)",
-    foreground: highlighted.fg ?? "oklch(83.86% 0.011 258.34)",
+    lines: highlighted?.tokens ?? sourceCode.split("\n").map((content) => [{ content }]),
+    background: highlighted?.bg ?? (!loaded && light ? "#ffffff" : "oklch(18.22% 0.017 258.21)"),
+    foreground: highlighted?.fg ?? (!loaded && light ? "#24292f" : "oklch(83.86% 0.011 258.34)"),
     filename: options.filename,
     fontSize: options.fontSize,
     showBackground: options.showBackground,
