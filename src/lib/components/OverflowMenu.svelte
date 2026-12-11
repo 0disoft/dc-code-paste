@@ -26,6 +26,13 @@
         open = false;
     }
 
+    function closeAfterSelection() {
+        if (wrap?.contains(document.activeElement) || document.activeElement === document.body) {
+            trigger?.focus({ preventScroll: true });
+        }
+        close();
+    }
+
     async function toggle() {
         open = !open;
         if (open) {
@@ -90,7 +97,7 @@
             role="menu"
             tabindex="-1"
             aria-label={menuLabel}
-            onclick={close}
+            onclick={closeAfterSelection}
             onkeydown={handleMenuKeydown}
         >
             {@render children()}

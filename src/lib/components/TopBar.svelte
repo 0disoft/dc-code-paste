@@ -10,6 +10,7 @@
     import Loader2 from "@lucide/svelte/icons/loader-circle";
     import Clipboard from "@lucide/svelte/icons/clipboard";
     import FileText from "@lucide/svelte/icons/file-text";
+    import FilePlus from "@lucide/svelte/icons/file-plus";
     import Sparkles from "@lucide/svelte/icons/sparkles";
     import Save from "@lucide/svelte/icons/save";
     import Code2 from "@lucide/svelte/icons/code-xml";
@@ -22,14 +23,15 @@
     import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
     import MobileEditingBar from "./MobileEditingBar.svelte";
     import OverflowMenu from "./OverflowMenu.svelte";
-
-    type WorkspaceView = "editor" | "preview";
+    import type { WorkspaceView } from "#lib/state/workspace-view.svelte.ts";
 
     type Props = {
         view: WorkspaceView;
         onSelectView: (view: WorkspaceView) => void;
         onShowHtmlSource: () => void;
         onExportMarkdown: () => void;
+        onNewArticle: () => void;
+        onToggleMarkdown: (trigger: HTMLButtonElement) => void;
         leftRailOpen: boolean;
         rightRailOpen: boolean;
         onToggleLeftRail: () => void;
@@ -49,6 +51,8 @@
         onSelectView,
         onShowHtmlSource,
         onExportMarkdown,
+        onNewArticle,
+        onToggleMarkdown,
         leftRailOpen,
         rightRailOpen,
         onToggleLeftRail,
@@ -112,6 +116,23 @@
     });
 
 </script>
+
+{#snippet writingActions(desktop: boolean)}
+    <div class="writing-actions" class:desktop role="group" aria-label="글 시작">
+        <button class="ui-btn" class:ui-btn--chrome={desktop} type="button"
+            disabled={workspace.editorMountState !== "ready" || !workspace.activeDraftId || workspace.draftSwitching}
+            onclick={onNewArticle}>
+            <FilePlus size={16} aria-hidden="true" /> 새 글
+        </button>
+        <button class="ui-btn" class:ui-btn--chrome={desktop} class:is-active={workspace.isMarkdownPanelOpen}
+            type="button" aria-label="Markdown 가져오기" aria-controls="markdown-panel"
+            aria-expanded={workspace.isMarkdownPanelOpen} data-markdown-trigger
+            disabled={workspace.editorMountState !== "ready"}
+            onclick={(event) => onToggleMarkdown(event.currentTarget)}>
+            <FileText size={16} aria-hidden="true" /> Markdown
+        </button>
+    </div>
+{/snippet}
 
 <header class="topbar" aria-label="글 편집 도구">
     <span class="topbar-brand">
@@ -191,6 +212,7 @@
             <span>{readingMode ? "글쓰기" : view === "editor" ? "미리보기" : "글쓰기"}</span>
         </button>
 
+        {@render writingActions(true)}
         <OverflowMenu label="더보기 메뉴" menuLabel="도구 메뉴">
             <button class="ui-menu-item" type="button" role="menuitem" aria-label="생각 조각" disabled={workspace.editorMountState !== "ready"} onclick={onOpenThoughtFragments}><FileText size={16} aria-hidden="true" /><span>생각 조각</span></button>
             <button class="ui-menu-item" type="button" role="menuitem" aria-label="이 글의 목적" disabled={workspace.editorMountState !== "ready"} onclick={onEditPurpose}><FileText size={16} aria-hidden="true" /><span>이 글의 목적</span></button>
@@ -202,7 +224,8 @@
                 aria-label="Markdown"
                 aria-expanded={workspace.isMarkdownPanelOpen}
                 aria-controls="markdown-panel"
-                onclick={workspace.toggleMarkdownPanel}
+                data-markdown-trigger
+                onclick={(event) => onToggleMarkdown(event.currentTarget)}
             >
                 <FileText size={16} aria-hidden="true" />
                 <span>마크다운 불러오기</span>
@@ -350,7 +373,9 @@
     </div>
 </header>
 
-<MobileEditingBar status={draftStatusLabel} />
+<MobileEditingBar status={draftStatusLabel}>
+    {@render writingActions(false)}
+</MobileEditingBar>
 
 {#if workspace.draftSaveState === "error" || workspace.draftSaveState === "conflict"}
     <div class="save-warning" role="alert">
@@ -364,3 +389,13 @@
         {/if}
     </div>
 {/if}
+
+<style>
+    .writing-actions { display: flex; align-items: center; gap: 4px; }
+    .writing-actions button { white-space: nowrap; }
+
+    @media (max-width: 1100px) {
+        .writing-actions.desktop { display: none; }
+        .writing-actions button { padding-inline: 5px; font-size: 12px; }
+    }
+</style>

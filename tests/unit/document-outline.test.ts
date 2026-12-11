@@ -33,6 +33,7 @@ it("keeps nested blocks as one entry and navigates without changing content", ()
     ],
   });
   let state = EditorState.create({ doc });
+  let selectionWhenFocused = -1;
   const editor = {
     get state() {
       return state;
@@ -41,10 +42,8 @@ it("keeps nested blocks as one entry and navigates without changing content", ()
       dispatch(tr: Transaction) {
         state = state.apply(tr);
       },
-    },
-    commands: {
       focus() {
-        return true;
+        selectionWhenFocused = state.selection.$from.index(0);
       },
     },
   } as unknown as Editor;
@@ -59,6 +58,7 @@ it("keeps nested blocks as one entry and navigates without changing content", ()
     },
   ]);
   expect(navigateToBlock(editor, 1)).toBe(true);
+  expect(selectionWhenFocused).toBe(0);
   expect(state.selection).toBeInstanceOf(TextSelection);
   expect(activeOutlineIndex(editor)).toBe(1);
   expect(state.doc.eq(doc)).toBe(true);

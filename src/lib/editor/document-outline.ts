@@ -38,12 +38,13 @@ export function activeOutlineIndex(editor: Editor | undefined) {
 
 export function navigateToBlock(editor: Editor, index: number) {
   if (!Number.isInteger(index) || index < 0 || index >= editor.state.doc.childCount) return false;
+  // Focus can flush WebKit's previous native selection. Set the target after focus.
+  editor.view.focus();
   let position = 0;
   for (let i = 0; i < index; i++) position += editor.state.doc.child(i).nodeSize;
   const selection = selectionAtBlockStart(editor.state.doc, position);
   editor.view.dispatch(
     editor.state.tr.setSelection(selection).setMeta("addToHistory", false).scrollIntoView(),
   );
-  editor.commands.focus();
   return true;
 }

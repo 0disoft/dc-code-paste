@@ -1,5 +1,5 @@
 import { onDestroy, onMount, tick, untrack } from "svelte";
-import { createEditorMountController } from "#lib/state/editor-mount.ts";
+import { createArticleEditorMount } from "#lib/state/editor-mount.ts";
 
 import type { Editor, JSONContent } from "@tiptap/core";
 import {
@@ -1074,7 +1074,7 @@ export function createWorkspaceState() {
   }
 
   async function createNewDraft() {
-    await changeOpenDraft(async (repository) => {
+    return changeOpenDraft(async (repository) => {
       const view = await repository.create(createEmptyDraftSnapshot());
       announceDraftChange(view.entry.id, "draft");
       return view;
@@ -3351,8 +3351,6 @@ export function createWorkspaceState() {
   });
 
   onMount(() => {
-    let mountedEditor: Editor | undefined;
-    let settleEditorCreation: (() => void) | undefined;
     let openingDraftRepository: DraftRepository | undefined;
     const closeFloatingMenus = () => closeCodeLineContextMenu();
     const flushDraftOnPageExit = () => {
@@ -3397,6 +3395,7 @@ export function createWorkspaceState() {
 
       if (
         target.closest(".toolbar-shell") ||
+        target.closest("[data-markdown-trigger]") ||
         target.closest(".link-editor") ||
         target.closest("[data-link-panel-toggle]") ||
         target.closest(".code-line-context-menu") ||
@@ -3454,215 +3453,178 @@ export function createWorkspaceState() {
       }
     }
 
-    async function mountEditor() {
-      const storage = draftStorage();
-      // Opening IndexedDB does not need the editor schema. Only draft validation
-      // and migration have to wait for the extensions.
-      const openingRepository = openEditorDraftRepository(storage);
-      const [{ Editor, getSchema }, { createEditorExtensions }] = await Promise.all([
-        import("@tiptap/core"),
-        import("#lib/editor/extensions.ts"),
-      ]);
-
-      if (editorMountController.isDisposed || !editorHost) {
-        return;
-      }
-
-      const extensions = createEditorExtensions();
-      const schema = getSchema(extensions);
-      rememberedWritingAppearance = readWritingDefaults(storage);
-      const validate = (snapshot: { document: JSONContent }) => {
-        try {
-          schema.nodeFromJSON(snapshot.document).check();
-          return true;
-        } catch {
-          return false;
-        }
-      };
-      try {
-        const repository = await openingRepository;
-        if (editorMountController.isDisposed || !editorHost) return;
-        openingDraftRepository = undefined;
-        draftRepository?.close();
-        draftRepository = repository;
-        if (!repository) throw new Error("Draft database is unavailable.");
-        const view = await recoverExitedDraft(
-          repository,
-          await repository.initialize(
-            createDraftSnapshot(
-              schema.nodeFromJSON(sampleDocument).toJSON(),
-              defaultDraftPreferences(),
-            ),
-            validate,
-          ),
-          validate,
-        );
-        if (editorMountController.isDisposed || !editorHost) return;
-        if (!validate(view.snapshot)) throw new Error("Unsupported saved document.");
-        activeDraftId = view.entry.id;
-        lastCopiedOutput = view.copiedOutput;
-        invalidDraftRaw = view.invalidLegacy ?? "";
-        invalidDraftBackupKey = view.invalidLegacy ? "indexeddb" : "";
-        draftHistoryController.initialize(view.history);
-        draftPersistence.accept(view);
-        const source = view.pending ?? view.snapshot;
-        documentSnapshot = snapshotJson(source.document);
-        applyDraftPreferences(source.preferences);
-        markdownDraft = source.markdownDraft ?? "";
-        void refreshDraftList();
-      } catch {
-        if (editorMountController.isDisposed || !editorHost) return;
-        let legacy;
-        try {
-          const raw = storage?.getItem(draftStorageKey);
-          legacy = raw ? parseDraftSnapshot(raw) : undefined;
-        } catch {
-          /* Missing storage still leaves an editable sample. */
-        }
-        if (legacy && validate(legacy)) {
-          documentSnapshot = snapshotJson(legacy.document);
-          applyDraftPreferences(legacy.preferences);
-          markdownDraft = legacy.markdownDraft ?? "";
-        }
-        lastCopiedOutput = readCopiedOutput(storage);
-        draftSaveState = "error";
-        storageLoadError =
-          "브라우저 초안 저장소를 열지 못했습니다. 초안 파일로 글을 보관할 수 있습니다.";
-      }
-
-      let resolveCreation!: () => void;
-      let rejectCreation!: (error: unknown) => void;
-      const editorCreated = new Promise<void>((resolve, reject) => {
-        resolveCreation = resolve;
-        rejectCreation = reject;
-      });
-      settleEditorCreation = resolveCreation;
-
-      mountedEditor = new Editor({
-        element: editorHost,
-        extensions,
-        content: documentJson,
-        editorProps: {
-          handleTripleClick: restoreRepeatedTextblockSelection,
-          handleDrop: (_view, event) => {
-            const kind = readPaletteDragKind(event.dataTransfer);
-            if (!kind) return false;
-            event.preventDefault();
-            event.stopPropagation();
-            endPaletteDrag();
-            insertPaletteBlock(kind, { x: event.clientX, y: event.clientY });
-            return true;
-          },
-          attributes: {
-            class: "article-editor",
-            spellcheck: "false",
-          },
-          handleDOMEvents: {
-            paste: (_view, event) => guardEditorTransfer(event, event.clipboardData),
-            drop: (view, event) => !view.dragging && guardEditorTransfer(event, event.dataTransfer),
-            contextmenu: (view, event) => {
-              if (!(event instanceof MouseEvent)) {
-                return false;
-              }
-
-              return (
-                openEditableLinkFromEvent(view, event) ||
-                openCodeFilenameEditorFromEvent(view, event) ||
-                openCodeLineContextMenu(view, event) ||
-                openBlockLabelEditorFromEvent(view, event)
-              );
-            },
-            dblclick: (view, event) =>
-              event instanceof MouseEvent ? openCodeFilenameEditorFromEvent(view, event) : false,
-          },
-          handleClick: (view, pos, event) => {
-            restoreClickedTextblockSelection(view, pos, event);
-            closeCodeLineContextMenu();
-            if (editor) {
-              syncBlockLabelDraftFromPosition(editor, pos);
-              syncTutorialBlockTargetFromPosition(editor, pos);
-              syncCalloutColorDraftFromPosition(editor, pos);
-            } else {
-              syncBlockLabelTarget(
-                findEditableBlockLabelTargetFromResolvedPos(view.state.doc.resolve(pos)),
-              );
-              tutorialBlockTarget = findTutorialBlockTargetFromResolvedPos(
-                view.state.doc.resolve(pos),
-              );
-              const callout = selectedCalloutFromResolvedPos(view.state.doc.resolve(pos));
-
-              if (callout) {
-                activeCalloutKind = callout.kind;
-                activeCalloutColor = callout.color;
-              }
+    const editorMountController = createArticleEditorMount({
+      getHost: () => editorHost,
+      beginDocumentLoad() {
+        const storage = draftStorage();
+        const openingRepository = openEditorDraftRepository(storage);
+        return async (schema, isInactive) => {
+          rememberedWritingAppearance = readWritingDefaults(storage);
+          const validate = (snapshot: { document: JSONContent }) => {
+            try {
+              schema.nodeFromJSON(snapshot.document).check();
+              return true;
+            } catch {
+              return false;
             }
-
-            return false;
-          },
-        },
-        onCreate: ({ editor: current }) => {
+          };
           try {
-            editor = current;
-            refreshEditorState(current);
-            canPersistDraft = Boolean(activeDraftId);
-            resolveCreation();
-          } catch (error) {
-            current.destroy();
-            editor = undefined;
-            rejectCreation(error);
-          }
-        },
-        onUpdate: ({ editor: current }) => {
-          editorTransferTooLarge = false;
-          refreshEditorState(current);
-        },
-        onTransaction: ({ editor: current, transaction, appendedTransactions }) => {
-          let restoredPreferences = false;
-          for (const tr of [transaction, ...appendedTransactions]) {
-            if (pendingSentenceRelation && tr.docChanged) {
-              const passage = mapSelectedRelationPassage(pendingSentenceRelation.passage, tr);
-              if (passage) pendingSentenceRelation = { ...pendingSentenceRelation, passage };
-              else {
-                pendingSentenceRelation = undefined;
-                sentenceRelationError =
-                  "처음 선택한 구간이 바뀌었습니다. 관계를 다시 시작해 주세요.";
-              }
+            const repository = await openingRepository;
+            if (isInactive()) return documentJson;
+            openingDraftRepository = undefined;
+            draftRepository?.close();
+            draftRepository = repository;
+            if (!repository) throw new Error("Draft database is unavailable.");
+            const view = await recoverExitedDraft(
+              repository,
+              await repository.initialize(
+                createDraftSnapshot(
+                  schema.nodeFromJSON(sampleDocument).toJSON(),
+                  defaultDraftPreferences(),
+                ),
+                validate,
+              ),
+              validate,
+            );
+            if (isInactive()) return documentJson;
+            if (!validate(view.snapshot)) throw new Error("Unsupported saved document.");
+            activeDraftId = view.entry.id;
+            lastCopiedOutput = view.copiedOutput;
+            invalidDraftRaw = view.invalidLegacy ?? "";
+            invalidDraftBackupKey = view.invalidLegacy ? "indexeddb" : "";
+            draftHistoryController.initialize(view.history);
+            draftPersistence.accept(view);
+            const source = view.pending ?? view.snapshot;
+            documentSnapshot = snapshotJson(source.document);
+            applyDraftPreferences(source.preferences);
+            markdownDraft = source.markdownDraft ?? "";
+            void refreshDraftList();
+          } catch {
+            if (isInactive()) return documentJson;
+            let legacy;
+            try {
+              const raw = storage?.getItem(draftStorageKey);
+              legacy = raw ? parseDraftSnapshot(raw) : undefined;
+            } catch {
+              /* Missing storage still leaves an editable sample. */
             }
-            for (const step of tr.steps) {
-              if (step instanceof DocumentPreferencesStep) {
-                applyDraftPreferences(step.after);
-                restoredPreferences = true;
-              }
+            if (legacy && validate(legacy)) {
+              documentSnapshot = snapshotJson(legacy.document);
+              applyDraftPreferences(legacy.preferences);
+              markdownDraft = legacy.markdownDraft ?? "";
             }
+            lastCopiedOutput = readCopiedOutput(storage);
+            draftSaveState = "error";
+            storageLoadError =
+              "브라우저 초안 저장소를 열지 못했습니다. 초안 파일로 글을 보관할 수 있습니다.";
           }
-          // Tiptap skips onUpdate when only preferences changed and the content stayed equal.
-          if (restoredPreferences && transaction.before.eq(current.state.doc))
-            refreshEditorState(current);
+          return documentJson;
+        };
+      },
+      editorProps: {
+        handleTripleClick: restoreRepeatedTextblockSelection,
+        handleDrop: (_view, event) => {
+          const kind = readPaletteDragKind(event.dataTransfer);
+          if (!kind) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          endPaletteDrag();
+          insertPaletteBlock(kind, { x: event.clientX, y: event.clientY });
+          return true;
         },
-        onSelectionUpdate: ({ editor: current }) => {
-          editorSelectionRevision++;
-          syncBlockLabelDraft(current, true);
-          syncTutorialBlockTarget(current);
-          syncCalloutColorDraft(current);
-          syncSelectionControls(current, true);
-          editorSignal += 1;
+        attributes: {
+          class: "article-editor",
+          spellcheck: "false",
         },
-      });
-      // Tiptap emits create asynchronously after its DOM is already present.
-      await editorCreated;
-      settleEditorCreation = undefined;
-    }
+        handleDOMEvents: {
+          paste: (_view, event) => guardEditorTransfer(event, event.clipboardData),
+          drop: (view, event) => !view.dragging && guardEditorTransfer(event, event.dataTransfer),
+          contextmenu: (view, event) => {
+            if (!(event instanceof MouseEvent)) {
+              return false;
+            }
 
-    const editorMountController = createEditorMountController({
-      mount: mountEditor,
-      isReady: () =>
-        Boolean(mountedEditor && editor === mountedEditor && !mountedEditor.isDestroyed),
+            return (
+              openEditableLinkFromEvent(view, event) ||
+              openCodeFilenameEditorFromEvent(view, event) ||
+              openCodeLineContextMenu(view, event) ||
+              openBlockLabelEditorFromEvent(view, event)
+            );
+          },
+          dblclick: (view, event) =>
+            event instanceof MouseEvent ? openCodeFilenameEditorFromEvent(view, event) : false,
+        },
+        handleClick: (view, pos, event) => {
+          restoreClickedTextblockSelection(view, pos, event);
+          closeCodeLineContextMenu();
+          if (editor) {
+            syncBlockLabelDraftFromPosition(editor, pos);
+            syncTutorialBlockTargetFromPosition(editor, pos);
+            syncCalloutColorDraftFromPosition(editor, pos);
+          } else {
+            syncBlockLabelTarget(
+              findEditableBlockLabelTargetFromResolvedPos(view.state.doc.resolve(pos)),
+            );
+            tutorialBlockTarget = findTutorialBlockTargetFromResolvedPos(
+              view.state.doc.resolve(pos),
+            );
+            const callout = selectedCalloutFromResolvedPos(view.state.doc.resolve(pos));
+
+            if (callout) {
+              activeCalloutKind = callout.kind;
+              activeCalloutColor = callout.color;
+            }
+          }
+
+          return false;
+        },
+      },
+      onCreated(current) {
+        editor = current;
+        refreshEditorState(current);
+        canPersistDraft = Boolean(activeDraftId);
+      },
+      onDocumentChange(current) {
+        editorTransferTooLarge = false;
+        refreshEditorState(current);
+      },
+      onTransaction: ({ editor: current, transaction, appendedTransactions }) => {
+        let restoredPreferences = false;
+        for (const tr of [transaction, ...appendedTransactions]) {
+          if (pendingSentenceRelation && tr.docChanged) {
+            const passage = mapSelectedRelationPassage(pendingSentenceRelation.passage, tr);
+            if (passage) pendingSentenceRelation = { ...pendingSentenceRelation, passage };
+            else {
+              pendingSentenceRelation = undefined;
+              sentenceRelationError = "처음 선택한 구간이 바뀌었습니다. 관계를 다시 시작해 주세요.";
+            }
+          }
+          for (const step of tr.steps) {
+            if (step instanceof DocumentPreferencesStep) {
+              applyDraftPreferences(step.after);
+              restoredPreferences = true;
+            }
+          }
+        }
+        // Tiptap skips onUpdate when only preferences changed and the content stayed equal.
+        if (restoredPreferences && transaction.before.eq(current.state.doc))
+          refreshEditorState(current);
+      },
+      onSelectionChange(current) {
+        editorSelectionRevision++;
+        syncBlockLabelDraft(current, true);
+        syncTutorialBlockTarget(current);
+        syncCalloutColorDraft(current);
+        syncSelectionControls(current, true);
+        editorSignal += 1;
+      },
       setState(value) {
         editorMountState = value;
       },
       onFailure() {
         openingDraftRepository?.close();
         openingDraftRepository = undefined;
+        editor = undefined;
         canPersistDraft = false;
       },
     });
@@ -3673,8 +3635,6 @@ export function createWorkspaceState() {
       editorMountController.dispose();
       openingDraftRepository?.close();
       openingDraftRepository = undefined;
-      settleEditorCreation?.();
-      settleEditorCreation = undefined;
       retryEditorMount = undefined;
       window.removeEventListener("resize", closeFloatingMenus);
       window.removeEventListener("scroll", closeFloatingMenus, true);
@@ -3685,7 +3645,6 @@ export function createWorkspaceState() {
       draftChannel?.close();
       draftChannel = undefined;
       window.removeEventListener("pointerdown", closePanelsOnOutsidePointer);
-      mountedEditor?.destroy();
     };
   });
 

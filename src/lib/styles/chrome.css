@@ -791,7 +791,7 @@ a.ui-menu-item {
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 1100px) {
   .topbar {
     gap: 8px;
     padding: 0 8px 0 12px;
@@ -847,7 +847,7 @@ a.ui-menu-item {
   color: #9f1239;
   font-size: 14px;
 }
-@media (max-width: 600px) {
+@media (max-width: 1100px) {
   .brand-full,
   .topbar-status,
   .topbar-preview span {
@@ -929,7 +929,7 @@ a.ui-menu-item {
   box-shadow: none;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 1100px) {
   .rail[data-drawer="true"] {
     top: calc(var(--topbar-height) + 40px);
   }

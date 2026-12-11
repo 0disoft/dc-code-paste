@@ -275,6 +275,29 @@ test("keeps the current draft open if the save transaction hits quota", async ({
   expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(1);
 });
 
+test("shows save failure at the new article entry without replacing the editor", async ({
+  page,
+}) => {
+  await seedLegacy(page);
+  await page.goto("./");
+  await ready(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "content") throw new DOMException("Test quota", "QuotaExceededError");
+      return put.call(this, value, key);
+    };
+  });
+
+  await replaceWithMarkdown(page, "# 작성 중인 글");
+  await page.getByRole("button", { name: "새 글", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "현재 글을 저장하지 못했습니다." }),
+  ).toBeVisible();
+  await expect(page.locator(".article-editor")).toContainText("작성 중인 글");
+  expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(1);
+});
+
 test("uses a revision check to keep both tabs' drafts when they save at once", async ({
   page,
   context,

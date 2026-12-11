@@ -5,6 +5,7 @@
     import type { EmphasisPassage } from "#lib/editor/emphasis-review.ts";
     import type { RelationAnchor } from "#lib/editor/sentence-relations.ts";
     import { createWorkspaceState } from "#lib/state/workspace.svelte.ts";
+    import { createWorkspaceView } from "#lib/state/workspace-view.svelte.ts";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import StoragePanel from "#lib/components/StoragePanel.svelte";
     import MarkdownPanel from "#lib/components/MarkdownPanel.svelte";
@@ -22,19 +23,13 @@
     import ReadingExperiment from "#lib/components/ReadingExperiment.svelte";
     import { relationFreeDocument } from "#lib/editor/relation-free-document.ts";
     import type { MarkdownApplyMode } from "#lib/editor/markdown-import-validation.ts";
-
-    type WorkspaceView = "editor" | "preview";
+    import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
 
     const workspace = createWorkspaceState();
 
-    let activeWorkspaceView = $state<WorkspaceView>("editor");
     let leftRailOpen = $state(false);
     let rightRailOpen = $state(false);
     let compact = $state(false);
-    let focusMode = $state(false);
-    let readingMode = $state(false);
-    let readingOpened = $state(false);
-    let readingNotesRequest = $state(0);
     let writingPurposeOpen = $state(false);
     let writingPurposeReturnFocus: HTMLElement | undefined;
     let thoughtFragmentsOpen = $state(false);
@@ -42,9 +37,23 @@
     let thoughtFragmentsDockPreference = $state(false);
     const fragmentsDocked = $derived(thoughtFragmentsOpen && thoughtFragmentsDockPreference && !compact);
     let thoughtFragmentsReturnFocus: HTMLElement | undefined;
-    let readingReturnPosition: (() => void) | undefined;
     let railReturn: (() => void) | undefined;
-    const drawerMode = $derived(compact || focusMode || readingMode);
+    let markdownReturnFocus: HTMLButtonElement | undefined;
+    let newArticleError = $state("");
+    const presentation = createWorkspaceView({
+        setPreviewVisible: workspace.setPreviewVisible,
+        captureCanvasPosition,
+        restoreCanvas,
+        closeRails,
+        closePanels() {
+            workspace.isStoragePanelOpen = false;
+            workspace.isMarkdownPanelOpen = false;
+            workspace.isLlmPanelOpen = false;
+        },
+        focusReading: () => document.getElementById("reading-experiment-view")?.focus({ preventScroll: true }),
+    });
+    const selectWorkspaceView = presentation.select;
+    const drawerMode = $derived(compact || presentation.focused || presentation.reading);
     let sourceRequest = $state(0);
     let relationRequest = $state(0);
     let reviewRequest = $state(0);
@@ -120,7 +129,6 @@
 
     async function afterThoughtFragmentInserted() {
         if (!fragmentsDocked) { thoughtFragmentsOpen = false; thoughtFragmentsReturnFocus = undefined; }
-        readingReturnPosition = undefined;
         selectWorkspaceView("editor");
         await tick();
         const editor = workspace.editor;
@@ -129,39 +137,20 @@
 
     async function onThoughtFragmentNavigate(id: string) {
         if (!fragmentsDocked) { thoughtFragmentsOpen = false; thoughtFragmentsReturnFocus = undefined; }
-        readingReturnPosition = undefined;
         selectWorkspaceView("editor");
         await tick();
         workspace.thoughtFragments.navigate(id);
     }
 
-    async function startReading(showNotes = false) {
+    function startReading(showNotes = false) {
         if (workspace.editorMountState !== "ready") return;
-        readingReturnPosition = captureCanvasPosition();
-        if (showNotes) readingNotesRequest += 1;
-        readingOpened = true;
-        readingMode = true;
-        closeRails();
-        workspace.isStoragePanelOpen = false;
-        workspace.isMarkdownPanelOpen = false;
-        workspace.isLlmPanelOpen = false;
         workspace.readingExperiment.clearError();
-        await tick();
-        if (readingMode) document.getElementById("reading-experiment-view")?.focus({ preventScroll: true });
-    }
-
-    async function endReading() {
-        const restore = readingReturnPosition;
-        readingReturnPosition = undefined;
-        readingMode = false;
-        await tick();
-        restoreCanvas(restore);
+        return presentation.startReading(showNotes);
     }
 
     async function onReadingNoteNavigate(anchor: RelationAnchor, noteId: string) {
         if (!workspace.readingExperiment.notes.some((entry) => entry.note.id === noteId)) return;
-        readingMode = false;
-        readingReturnPosition = undefined;
+        presentation.leaveReading();
         relationReviewId = undefined;
         readingNoteReviewId = noteId;
         await onRelationNavigate(anchor);
@@ -179,9 +168,8 @@
     });
 
     $effect(() => {
-        if (readingMode && (workspace.isStoragePanelOpen || workspace.isMarkdownPanelOpen || workspace.isLlmPanelOpen)) {
-            readingMode = false;
-            readingReturnPosition = undefined;
+        if (presentation.reading && (workspace.isStoragePanelOpen || workspace.isMarkdownPanelOpen || workspace.isLlmPanelOpen)) {
+            presentation.leaveReading();
         }
     });
 
@@ -269,19 +257,17 @@
         const version = workspace.documentReplacementVersion;
         if (!version) return;
         untrack(() => {
-            selectWorkspaceView("editor");
+            presentation.resetForDraft();
             closeRails();
             workspace.isStoragePanelOpen = false;
+            newArticleError = "";
+            markdownReturnFocus = undefined;
             relationReviewId = undefined;
             readingNoteReviewId = undefined;
-            readingMode = false;
-            readingOpened = false;
-            readingNotesRequest = 0;
             writingPurposeOpen = false;
             writingPurposeReturnFocus = undefined;
             thoughtFragmentsOpen = false;
             thoughtFragmentsReturnFocus = undefined;
-            readingReturnPosition = undefined;
             void tick().then(() => {
                 if (workspace.documentReplacementVersion === version) workspace.editor?.commands.focus("start");
             });
@@ -294,7 +280,7 @@
             const activeRail = document.activeElement?.closest(".rail");
             compact = query.matches;
             closeRails();
-            if (activeRail && (compact || focusMode)) {
+            if (activeRail && (compact || presentation.focused)) {
                 const label = activeRail.id === "block-rail" ? "블록 삽입 패널" : "블록 설정 패널";
                 void tick().then(() => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.focus({ preventScroll: true }));
             }
@@ -335,12 +321,6 @@
         else workspace.editor?.commands.focus();
     }
 
-    function selectWorkspaceView(view: WorkspaceView) {
-        readingMode = false;
-        activeWorkspaceView = view;
-        workspace.setPreviewVisible(view === "preview");
-    }
-
     async function onOutlineNavigate(index: number) {
         selectWorkspaceView("editor");
         if (drawerMode) closeRails();
@@ -377,7 +357,7 @@
 
     function restoreCanvas(restore?: () => void, target?: HTMLElement | null) {
         if (target) focusWithoutScroll(target);
-        else if (activeWorkspaceView === "editor") workspace.editor?.view.focus();
+        else if (presentation.active === "editor") workspace.editor?.view.focus();
         else focusWithoutScroll(undefined, ".topbar-preview");
         restore?.();
     }
@@ -417,22 +397,6 @@
         };
     }
 
-    async function toggleFocusMode() {
-        if (readingMode) { focusMode = !focusMode; closeRails(); return; }
-        const restorePosition = captureCanvasPosition();
-        const next = !focusMode;
-        focusMode = next;
-        closeRails();
-        if (next) {
-            workspace.isMarkdownPanelOpen = false;
-            workspace.isLlmPanelOpen = false;
-            workspace.isStoragePanelOpen = false;
-        }
-        await tick();
-        if (focusMode !== next) return;
-        restoreCanvas(restorePosition);
-    }
-
     async function dismissRail() {
         const label = leftRailOpen ? "블록 삽입 패널" : "블록 설정 패널";
         const returnToCanvas = railReturn;
@@ -443,11 +407,40 @@
         else focusWithoutScroll(undefined, `button[aria-label="${label}"]`);
     }
 
+    async function createArticle() {
+        if (workspace.draftSwitching) return;
+        newArticleError = "";
+        if (!(await workspace.createNewDraft())) {
+            newArticleError = workspace.storageLoadError || "새 글을 열지 못했습니다. 다시 시도해 주세요.";
+        }
+    }
+
+    async function toggleMarkdown(trigger: HTMLButtonElement) {
+        if (workspace.isMarkdownPanelOpen) return closeMarkdown();
+        if (drawerMode) closeRails();
+        markdownReturnFocus = trigger;
+        workspace.toggleMarkdownPanel();
+        await tick();
+        if (workspace.isMarkdownPanelOpen) document.querySelector<HTMLTextAreaElement>("#markdown-panel textarea")?.focus();
+    }
+
     async function closeMarkdown() {
         const restore = captureCanvasPosition();
-        workspace.isMarkdownPanelOpen = false;
+        const target = markdownReturnFocus;
+        markdownReturnFocus = undefined;
+        workspace.toggleMarkdownPanel();
         await tick();
-        restoreCanvas(restore, document.querySelector('[aria-label="더보기 메뉴"]'));
+        if (workspace.isMarkdownPanelOpen) return;
+        focusWithoutScroll(target, '[aria-label="더보기 메뉴"]');
+        restore();
+    }
+
+    function handleMarkdownEscape(event: KeyboardEvent) {
+        if (event.key !== "Escape" || isComposingKeyEvent(event) || !workspace.isMarkdownPanelOpen) return;
+        if (!(event.target instanceof Element) || !event.target.closest("#markdown-panel, [data-markdown-trigger]")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void closeMarkdown();
     }
 
     async function afterMarkdownApplied(mode: MarkdownApplyMode) {
@@ -489,27 +482,33 @@
     setContext(WORKSPACE_CONTEXT_KEY, workspace);
 </script>
 
-<svelte:window onkeydown={handleWindowKeydown} />
+<svelte:window onkeydown={handleWindowKeydown} onkeydowncapture={handleMarkdownEscape} />
 
-<div class="app-shell" class:is-focused={focusMode || readingMode}>
+<div class="app-shell" class:is-focused={presentation.focused || presentation.reading}>
     <TopBar
-        view={activeWorkspaceView}
+        view={presentation.active}
         onSelectView={selectWorkspaceView}
         onShowHtmlSource={showHtmlSource}
         onExportMarkdown={() => { markdownExportOpen = true; }}
+        onNewArticle={createArticle}
+        onToggleMarkdown={toggleMarkdown}
         leftRailOpen={leftRailOpen}
         rightRailOpen={rightRailOpen}
         onToggleLeftRail={() => toggleRail("left")}
         onToggleRightRail={() => toggleRail("right")}
-        {focusMode}
-        onToggleFocusMode={toggleFocusMode}
-        {readingMode}
+        focusMode={presentation.focused}
+        onToggleFocusMode={presentation.toggleFocus}
+        readingMode={presentation.reading}
         onStartReading={() => startReading()}
-        onEndReading={endReading}
+        onEndReading={presentation.endReading}
         onEditPurpose={openWritingPurpose}
         onOpenThoughtFragments={openThoughtFragments}
         onOpenReview={() => openReview("overview")}
     />
+
+    {#if newArticleError}
+        <div class="draft-recovery-banner" role="alert">{newArticleError}</div>
+    {/if}
 
     {#if drawerMode && (leftRailOpen || rightRailOpen)}
         <button
@@ -615,9 +614,9 @@
                 </div>
             {/if}
 
-            <EditorCanvas hidden={readingMode || activeWorkspaceView !== "editor"} {onSourceRequest} {onRelationRequest} onStoreThoughtFragment={storeSelectedThoughtFragment} {relationReview} {readingNoteReview} onReadingNoteClose={closeReadingNoteReview} onRead={() => startReading()} onEditPurpose={openWritingPurpose} {onRelationNavigate} onReviewClose={closeRelationReview} layoutRevision={(focusMode ? 1 : 0) + (relationReview ? 2 : 0) + (readingNoteReview ? 4 : 0) + (fragmentsDocked ? 8 : 0)} />
-            <PreviewCanvas hidden={readingMode || activeWorkspaceView !== "preview"} {onEmphasisNavigate} />
-            {#if readingOpened}<ReadingExperiment hidden={!readingMode} notesRequest={readingNotesRequest} onExit={endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />{/if}
+            <EditorCanvas hidden={presentation.reading || presentation.active !== "editor"} {onSourceRequest} {onRelationRequest} onStoreThoughtFragment={storeSelectedThoughtFragment} {relationReview} {readingNoteReview} onReadingNoteClose={closeReadingNoteReview} onRead={() => startReading()} onEditPurpose={openWritingPurpose} {onRelationNavigate} onReviewClose={closeRelationReview} layoutRevision={(presentation.focused ? 1 : 0) + (relationReview ? 2 : 0) + (readingNoteReview ? 4 : 0) + (fragmentsDocked ? 8 : 0)} />
+            <PreviewCanvas hidden={presentation.reading || presentation.active !== "preview"} {onEmphasisNavigate} />
+            {#if presentation.readingOpened}<ReadingExperiment hidden={!presentation.reading} notesRequest={presentation.readingNotesRequest} onExit={presentation.endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />{/if}
 
             {#if workspace.codeLineContextMenu}
                 <div

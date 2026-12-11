@@ -1,5 +1,76 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
 import { expect, test } from "@playwright/test";
+import { openReadyEditor } from "../fixtures/editor-browser.ts";
+import { readWorkspaceRecord } from "../fixtures/draft-browser.ts";
+
+for (const width of [390, 768, 1280]) {
+  test(`starts writing or importing directly at ${width}px and saves the previous draft`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const editor = await openReadyEditor(page);
+    const actions = page.getByRole("group", { name: "글 시작", exact: true });
+    const importButton = actions.getByRole("button", { name: "Markdown 가져오기", exact: true });
+    const newArticle = actions.getByRole("button", { name: "새 글", exact: true });
+    await expect(actions).toBeInViewport();
+    await expect(page.getByRole("button", { name: "디씨 복사", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    const drawer = page.getByRole("complementary", { name: "블록 삽입", exact: true });
+    if (width === 768) {
+      await page.getByRole("button", { name: "블록 삽입 패널", exact: true }).click();
+      await expect(drawer).toBeVisible();
+    }
+    await importButton.press("Enter");
+    const source = page.getByLabel("Markdown 원문");
+    await expect(source).toBeFocused();
+    if (width === 768) await expect(drawer).toBeHidden();
+    await source.fill("# 아직 적용하지 않은 원문");
+    await source.press("Escape");
+    await expect(source).toBeHidden();
+    await expect(importButton).toBeFocused();
+    await importButton.click();
+    await expect(source).toHaveValue("# 아직 적용하지 않은 원문");
+    await page.getByRole("button", { name: "Markdown 닫기", exact: true }).click();
+    await expect(importButton).toBeFocused();
+
+    const more = page.getByRole("button", { name: "더보기 메뉴", exact: true });
+    await more.press("Enter");
+    await page.getByRole("menuitem", { name: "Markdown", exact: true }).press("Enter");
+    await expect(source).toBeFocused();
+    await source.press("Escape");
+    await expect(more).toBeFocused();
+
+    const previousId = await page.evaluate(() =>
+      sessionStorage.getItem("dc-code-paste:active-draft"),
+    );
+    expect(previousId).toBeTruthy();
+    const previousHeading = await editor.locator("h1").first().innerText();
+    await editor.locator("p").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("전환 직전 편집");
+    await expect(editor).toContainText("전환 직전 편집");
+    await newArticle.click();
+    await expect(editor).toHaveText("");
+    await expect(editor).toBeFocused();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("dc-code-paste:active-draft")),
+    ).not.toBe(previousId);
+    const previous = await readWorkspaceRecord(page, "content", previousId!);
+    expect(JSON.stringify(previous)).toContain("전환 직전 편집");
+    expect(previous).toMatchObject({ markdownDraft: "# 아직 적용하지 않은 원문" });
+
+    await more.click();
+    await page.getByRole("menuitem", { name: "저장함", exact: true }).click();
+    await page
+      .getByRole("region", { name: "내 글" })
+      .getByText(previousHeading, { exact: true })
+      .click();
+    await expect(editor).toContainText("전환 직전 편집");
+    await page.reload();
+    await expect(editor).toContainText("전환 직전 편집");
+  });
+}
 
 test("finds text at the end of a long block", async ({ page }) => {
   await page.setViewportSize({ width: 1487, height: 900 });

@@ -1,14 +1,15 @@
 <script lang="ts">
-    import { getContext } from "svelte";
+    import { getContext, type Snippet } from "svelte";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import Undo2 from "@lucide/svelte/icons/undo-2";
     import Redo2 from "@lucide/svelte/icons/redo-2";
-    let { status }: { status: string } = $props();
+    let { status, children }: { status: string; children: Snippet } = $props();
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
 </script>
 
 <div class="mobile-editing-bar" aria-label="모바일 편집 도구">
+    {@render children()}
     <button type="button" class="ui-btn" aria-label="실행 취소" disabled={!workspace.canUndo()}
         onclick={() => workspace.runHistoryCommand("undo")}>
         <Undo2 size={16} aria-hidden="true" /> 취소
@@ -22,7 +23,7 @@
 
 <style>
     .mobile-editing-bar { display: none; }
-    @media (max-width: 600px) {
+    @media (max-width: 1100px) {
         .mobile-editing-bar {
             display: flex; align-items: center; gap: 4px;
             height: 40px; flex: 0 0 40px; padding: 0 8px;
