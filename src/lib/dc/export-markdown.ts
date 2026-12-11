@@ -46,6 +46,13 @@ function escapeText(value: string): string {
     .replace(/^((?:label|라벨|title|제목|color|색상|toneColor|tone-color)\s*)(:)/i, "$1\\$2");
 }
 
+function escapeProseEdges(markdown: string): string {
+  // Markdown trims edge whitespace and treats leading indentation as block syntax.
+  return markdown.replace(/^[ \t]+|[ \t]+$/g, (spaces) =>
+    spaces.replace(/[ \t]/g, (space) => (space === "\t" ? "&#9;" : "&#32;")),
+  );
+}
+
 function markdownLink(label: string, href: string): string {
   return `[${label}](<${href.replace(/[<>\\\s]/g, encodeURIComponent)}>)`;
 }
@@ -439,6 +446,7 @@ function block(node: JSONContent, losses: Losses): string {
     case "doc":
       return blockBody(children, losses);
     case "paragraph":
+      return escapeProseEdges(inline(node, losses));
     case "summaryItem":
     case "dcDataTableCaption":
       return inline(node, losses);
@@ -451,7 +459,8 @@ function block(node: JSONContent, losses: Losses): string {
       if (!body) return "";
       if (body.includes("\n") || (level === 2 && node.type === "heading"))
         losses.add("editorialBlocks");
-      return `${"#".repeat(Math.max(1, Math.min(6, level || 1)))} ${body.replace(/\\\n/g, " ")}`;
+      const title = body.replace(/\\\n/g, " ").replace(/(^|[ \t])(#+)(?=[ \t]*$)/, "$1\\$2");
+      return `${"#".repeat(Math.max(1, Math.min(6, level || 1)))} ${escapeProseEdges(title)}`;
     }
     case "blockquote":
       return blockBody(children, losses)

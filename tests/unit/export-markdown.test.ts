@@ -21,6 +21,24 @@ function roundtrip(source: string) {
 
 describe("Markdown export", () => {
   test.each([
+    { type: "paragraph", value: "    들여쓴 일반 문장" },
+    { type: "paragraph", value: "\t앞과 뒤에 공백  " },
+    { type: "paragraph", value: "  " },
+    { type: "heading", value: "제목 끝의 # 문자 ##" },
+    { type: "sectionHeading", value: "  구간 제목 #  " },
+  ])("preserves literal $type boundaries for $value", ({ type, value }) => {
+    const original = schema.nodeFromJSON({
+      type: "doc",
+      content: [{ type, content: [text(value)] }],
+    });
+    original.check();
+    const exported = exportDocumentToMarkdown(original.toJSON());
+    const review = reviewMarkdownImport(exported.markdown);
+    expect(review.diagnostics).toEqual([]);
+    expect(schema.nodeFromJSON(review.document).toJSON()).toEqual(original.toJSON());
+  });
+
+  test.each([
     { before: "", emphasized: "가나", after: "다" },
     { before: "foo", emphasized: "bar", after: "" },
     { before: "foo", emphasized: "12", after: "bar" },
