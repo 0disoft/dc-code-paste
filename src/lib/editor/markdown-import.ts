@@ -666,7 +666,7 @@ tokenizer.block.ruler.after(
     const lines = [header, separator];
     while (next < end && !outsideContainer(state, next)) {
       const row = containerLine(state, next);
-      if (!isMarkdownTableLine(row) || isMarkdownTableSeparatorLine(row)) break;
+      if (!isMarkdownTableLine(row)) break;
       lines.push(row);
       next += 1;
     }

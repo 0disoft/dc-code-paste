@@ -241,6 +241,22 @@ describe("markdown import", () => {
     expect(table?.content?.[2]?.content?.[2]?.content?.[0]?.text).toBe("3");
   });
 
+  it.each([
+    { position: "first", before: [] },
+    { position: "middle", before: ["| before | row |"] },
+  ])("keeps delimiter-shaped data in the $position body row", ({ before }) => {
+    const { document, diagnostics } = reviewMarkdownImport(
+      ["| A | B |", "| --- | --- |", ...before, "| --- | --- |", "| after | row |"].join("\n"),
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(document.content?.map(({ type }) => type)).toEqual(["dcDataTable"]);
+    const rows = document.content?.[0]?.content;
+    expect(rows).toHaveLength(before.length + 3);
+    expect(rows?.at(-2)?.content?.map((cell) => cell.content?.[0]?.text)).toEqual(["---", "---"]);
+    expect(rows?.at(-1)?.content?.map((cell) => cell.content?.[0]?.text)).toEqual(["after", "row"]);
+  });
+
   it("recognizes tilde and long fences without consuming shorter inner fences", () => {
     const content = parseMarkdownToDocument(
       ["~~~~javascript", "```", ":::", "~~~~", "````python", "```", "````", "## 다음"].join("\n"),
