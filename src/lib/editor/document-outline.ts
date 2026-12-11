@@ -3,31 +3,38 @@ import type { Node } from "@tiptap/pm/model";
 import { blockTypeLabel } from "./block-inspector";
 import { selectionAtBlockStart } from "./block-selection";
 
+type OutlineText = { label: string; text: string };
+const outlineTextByNode = new WeakMap<Node, OutlineText>();
+
+function outlineText(node: Node): OutlineText {
+  const existing = outlineTextByNode.get(node);
+  if (existing) return existing;
+  const label = blockTypeLabel(node.type.name);
+  const heading =
+    node.type.name === "heroBlock"
+      ? Array.from({ length: node.childCount }, (_, i) => node.child(i)).find(
+          (child) => child.type.name === "heading",
+        )
+      : undefined;
+  const text = (
+    heading?.textContent ||
+    node.textBetween(0, node.content.size, " ") ||
+    node.attrs.label ||
+    node.attrs.filename ||
+    label
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  const result = { label, text };
+  outlineTextByNode.set(node, result);
+  return result;
+}
+
 export function documentOutline(doc: Node) {
-  const entries: { index: number; position: number; label: string; text: string }[] = [];
+  const entries: ({ index: number; position: number } & OutlineText)[] = [];
+  // Node identity survives edits to other blocks, but its index and position can change.
   doc.forEach((node, position, index) => {
-    const label = blockTypeLabel(node.type.name);
-    const heading =
-      node.type.name === "heroBlock"
-        ? Array.from({ length: node.childCount }, (_, i) => node.child(i)).find(
-            (child) => child.type.name === "heading",
-          )
-        : undefined;
-    const text = (
-      heading?.textContent ||
-      node.textBetween(0, node.content.size, " ") ||
-      node.attrs.label ||
-      node.attrs.filename ||
-      label
-    )
-      .replace(/\s+/g, " ")
-      .trim();
-    entries.push({
-      index,
-      position,
-      label,
-      text,
-    });
+    entries.push({ index, position, ...outlineText(node) });
   });
   return entries;
 }

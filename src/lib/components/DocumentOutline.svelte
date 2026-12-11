@@ -13,7 +13,8 @@
     let query = $state("");
     let route = $state<"all" | "relations" | ReadingIntent>("all");
     const entries = $derived(workspace.documentOutline);
-    const filtered = $derived(entries.filter((entry) => `${entry.label} ${entry.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+    const search = $derived(query.trim().toLocaleLowerCase());
+    const filtered = $derived(search ? entries.filter((entry) => `${entry.label} ${entry.text}`.toLocaleLowerCase().includes(search)) : entries);
 </script>
 
 <label class="ui-field path-selector"><span class="ui-label">읽기 경로</span><select class="ui-select" aria-label="읽기 경로" bind:value={route}><option value="all">전체 글</option><option value="relations">문장 관계</option>{#each readingIntentOptions as item (item.value)}<option value={item.value}>{item.label}</option>{/each}</select></label>

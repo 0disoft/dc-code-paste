@@ -1,6 +1,6 @@
 import { getSchema, type Editor } from "@tiptap/core";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createEditorExtensions } from "../../src/lib/editor/extensions";
 import {
   documentOutline,
@@ -16,6 +16,23 @@ it("keeps the full block text searchable beyond the visible two-line excerpt", (
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   });
   expect(documentOutline(doc)[0]?.text).toContain("끝부분 검색어");
+});
+
+it("reuses unchanged block text while recalculating positions after an edit", () => {
+  const schema = getSchema(createEditorExtensions());
+  const paragraph = (text: string) => schema.node("paragraph", null, schema.text(text));
+  const retained = paragraph("뒤  문단");
+  const readRetained = vi.spyOn(retained, "textBetween");
+  const previous = schema.node("doc", null, [paragraph("앞"), retained]);
+  const replacement = paragraph("새 검색어가 있는 긴 앞 문단");
+  const edited = previous.copy(previous.content.replaceChild(0, replacement));
+
+  expect(documentOutline(previous)[1]).toMatchObject({ text: "뒤 문단" });
+  expect(documentOutline(edited)).toEqual([
+    { index: 0, position: 0, label: "문단", text: "새 검색어가 있는 긴 앞 문단" },
+    { index: 1, position: replacement.nodeSize, label: "문단", text: "뒤 문단" },
+  ]);
+  expect(readRetained).toHaveBeenCalledOnce();
 });
 
 it("keeps nested blocks as one entry and navigates without changing content", () => {
