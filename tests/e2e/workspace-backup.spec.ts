@@ -182,6 +182,7 @@ test("moves selected drafts, individual history and presets into a second browse
 
 test("rolls back the draft batch and reports a separately retryable preset write failure", async ({
   page,
+  context,
 }) => {
   const source = fixture();
   const bytes = Buffer.from(createWorkspaceBackup(source).content);
@@ -225,9 +226,29 @@ test("rolls back the draft batch and reports a separately retryable preset write
   await button.click();
   await expect(restore.getByRole("alert")).toContainText("프리셋을 저장하지 못했습니다");
   await expect(restore.getByRole("status")).toContainText("새 초안 2개, 프리셋 0개");
-  expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(3);
+  const drafts = (await readWorkspaceRecord(page, "drafts")) as { id: string; title: string }[];
+  expect(drafts).toHaveLength(3);
+  const moved = drafts.find(({ title }) => title === "이동할 첫 글")!;
+  const other = await context.newPage();
+  const changed = "# 다른 탭에서 이어 쓴 원고";
+  try {
+    await other.addInitScript(
+      (id) => sessionStorage.setItem("dc-code-paste:active-draft", id),
+      moved.id,
+    );
+    await other.goto("./");
+    await expect(other.locator(".article-editor")).toContainText("이동할 첫 글");
+    await other.getByRole("button", { name: "Markdown 가져오기", exact: true }).click();
+    await other.getByLabel("Markdown 원문").fill(changed);
+    await expect.poll(() => readActiveDraft(other)).toMatchObject({ markdownDraft: changed });
+  } finally {
+    await other.close();
+  }
   await page.evaluate(() => window.dispatchEvent(new Event("allow-backup-presets")));
   await button.click();
   await expect(restore.getByRole("status")).toContainText("새 초안 0개, 프리셋 2개");
   expect(await readWorkspaceRecord(page, "drafts")).toHaveLength(3);
+  expect(await readWorkspaceRecord(page, "content", moved.id)).toMatchObject({
+    markdownDraft: changed,
+  });
 });

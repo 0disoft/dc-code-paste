@@ -151,7 +151,20 @@
             if (signal.aborted) return;
             message = `새 초안 ${result.drafts}개, 프리셋 ${result.presets}개를 추가했습니다.${result.duplicates ? ` 중복 ${result.duplicates}개를 건너뛰었습니다.` : ""}`;
             error = result.presetError;
-            if (!result.presetError) review = undefined;
+            if (!result.presetError) {
+                review = undefined;
+                return;
+            }
+            // The draft transaction already committed before the preset write was attempted.
+            const processed = new Set(contents.drafts.map(({ id }) => id));
+            review = {
+                ...checked,
+                contents: {
+                    ...checked.contents,
+                    drafts: checked.contents.drafts.filter(({ id }) => !processed.has(id)),
+                },
+            };
+            restoreChoices = { ...restoreChoices, drafts: new Map() };
         });
     }
 </script>
