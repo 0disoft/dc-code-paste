@@ -16,11 +16,9 @@
     import EditorCanvas from "#lib/components/EditorCanvas.svelte";
     import PreviewCanvas from "#lib/components/PreviewCanvas.svelte";
     import CopyRecovery from "#lib/components/CopyRecovery.svelte";
-    import CopiedOutputDialog from "#lib/components/CopiedOutputDialog.svelte";
     import MarkdownExportDialog from "#lib/components/MarkdownExportDialog.svelte";
     import WritingPurposeDialog from "#lib/components/WritingPurposeDialog.svelte";
     import ThoughtFragmentsDialog from "#lib/components/ThoughtFragmentsDialog.svelte";
-    import ReadingExperiment from "#lib/components/ReadingExperiment.svelte";
     import { relationFreeDocument } from "#lib/editor/relation-free-document.ts";
     import type { MarkdownApplyMode } from "#lib/editor/markdown-import-validation.ts";
     import { isComposingKeyEvent } from "#lib/editor/keyboard-shortcuts.ts";
@@ -40,6 +38,10 @@
     let railReturn: (() => void) | undefined;
     let markdownReturnFocus: HTMLButtonElement | undefined;
     let newArticleError = $state("");
+    let copiedOutputRequested = $state(false);
+    $effect(() => {
+        if (workspace.isCopiedOutputOpen) copiedOutputRequested = true;
+    });
     const presentation = createWorkspaceView({
         setPreviewVisible: workspace.setPreviewVisible,
         captureCanvasPosition,
@@ -50,7 +52,7 @@
             workspace.isMarkdownPanelOpen = false;
             workspace.isLlmPanelOpen = false;
         },
-        focusReading: () => document.getElementById("reading-experiment-view")?.focus({ preventScroll: true }),
+        focusReading,
     });
     const selectWorkspaceView = presentation.select;
     const drawerMode = $derived(compact || presentation.focused || presentation.reading);
@@ -61,6 +63,10 @@
     const relationReview = $derived(workspace.sentenceRelations.find((entry) => entry.relation.id === relationReviewId));
     let readingNoteReviewId = $state<string>();
     const readingNoteReview = $derived(workspace.readingExperiment.notes.find((entry) => entry.note.id === readingNoteReviewId));
+
+    function focusReading() {
+        if (presentation.reading) document.getElementById("reading-experiment-view")?.focus({ preventScroll: true });
+    }
 
     function openWritingPurpose() {
         if (workspace.editorMountState !== "ready") return;
@@ -616,7 +622,15 @@
 
             <EditorCanvas hidden={presentation.reading || presentation.active !== "editor"} {onSourceRequest} {onRelationRequest} onStoreThoughtFragment={storeSelectedThoughtFragment} {relationReview} {readingNoteReview} onReadingNoteClose={closeReadingNoteReview} onRead={() => startReading()} onEditPurpose={openWritingPurpose} {onRelationNavigate} onReviewClose={closeRelationReview} layoutRevision={(presentation.focused ? 1 : 0) + (relationReview ? 2 : 0) + (readingNoteReview ? 4 : 0) + (fragmentsDocked ? 8 : 0)} />
             <PreviewCanvas hidden={presentation.reading || presentation.active !== "preview"} {onEmphasisNavigate} />
-            {#if presentation.readingOpened}<ReadingExperiment hidden={!presentation.reading} notesRequest={presentation.readingNotesRequest} onExit={presentation.endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />{/if}
+            {#if presentation.readingOpened}
+                {#await import("#lib/components/ReadingExperiment.svelte")}
+                    {#if presentation.reading}<p class="canvas-notice" role="status">읽어보기 화면을 여는 중</p>{/if}
+                {:then { default: ReadingExperiment }}
+                    <ReadingExperiment hidden={!presentation.reading} notesRequest={presentation.readingNotesRequest} onPresented={focusReading} onExit={presentation.endReading} onNavigate={onReadingNoteNavigate} onEditPurpose={openWritingPurpose} onFragmentNavigate={onThoughtFragmentNavigate} />
+                {:catch}
+                    {#if presentation.reading}<p class="canvas-notice is-error" role="alert">읽어보기 화면을 열지 못했습니다.</p>{/if}
+                {/await}
+            {/if}
 
             {#if workspace.codeLineContextMenu}
                 <div
@@ -653,7 +667,20 @@
     </div>
 
     <CopyRecovery />
-    <CopiedOutputDialog />
+    {#if copiedOutputRequested}
+        {#await import("#lib/components/CopiedOutputDialog.svelte")}
+            {#if workspace.isCopiedOutputOpen}<p class="canvas-notice" role="status">복사 결과를 여는 중</p>{/if}
+        {:then { default: CopiedOutputDialog }}
+            <CopiedOutputDialog />
+        {:catch}
+            {#if workspace.isCopiedOutputOpen}
+                <div class="canvas-notice is-error" role="alert">
+                    <span>복사 결과를 열지 못했습니다.</span>
+                    <button class="ui-btn ui-btn--outline" type="button" onclick={workspace.closeCopiedOutput}>닫기</button>
+                </div>
+            {/if}
+        {/await}
+    {/if}
     <MarkdownExportDialog bind:open={markdownExportOpen} />
     <WritingPurposeDialog open={writingPurposeOpen} onClose={closeWritingPurpose} />
 </div>

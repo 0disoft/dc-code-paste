@@ -4,6 +4,7 @@ import { copyDcHtml, copyDcHtmlWhenReady, copyPlainText } from "#lib/dc/clipboar
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
 import type { DocumentSnapshot } from "#lib/editor/document-snapshot.ts";
 import type { DraftPreferences } from "#lib/editor/draft-storage.ts";
+import type { DcRenderedArticle } from "#lib/dc/export/rendered-article.ts";
 
 type RenderDocument = (document: JSONContent, options: DcExportOptions) => Promise<string>;
 
@@ -17,6 +18,7 @@ export type PublicationSnapshot = {
 };
 
 export type RenderedPublication = { snapshot: PublicationSnapshot; html: string };
+export type PreviewPublication = { snapshot: PublicationSnapshot; article: DcRenderedArticle };
 
 type PreviewRendererOptions = {
   debounceMs: number;
@@ -24,8 +26,8 @@ type PreviewRendererOptions = {
     document: DocumentSnapshot,
     options: DcExportOptions,
     signal: AbortSignal,
-  ) => Promise<string>;
-  setOutput: (output: RenderedPublication) => void;
+  ) => Promise<DcRenderedArticle>;
+  setOutput: (output: PreviewPublication) => void;
   setIsRendering: (isRendering: boolean) => void;
   setError: (error: string) => void;
 };
@@ -176,10 +178,10 @@ export function createWorkspacePreviewRenderer({
     setIsRendering(true);
 
     try {
-      const html = await renderDocument(snapshot.document, snapshot.options, controller.signal);
+      const article = await renderDocument(snapshot.document, snapshot.options, controller.signal);
 
       if (turn === renderTurn) {
-        setOutput({ snapshot, html });
+        setOutput({ snapshot, article });
       }
     } catch {
       if (turn === renderTurn) {
@@ -201,6 +203,11 @@ export function createWorkspacePreviewRenderer({
   function schedulePreviewRender(snapshot: PublicationSnapshot, delay = debounceMs) {
     clearScheduledPreviewRender();
     const turn = renderTurn;
+    if (delay === 0) {
+      // On entry, update cached preview blocks before the browser lays out the shown pane.
+      void renderForTurn(snapshot, turn);
+      return;
+    }
     setError("");
     setIsRendering(true);
     previewRenderTimer = setTimeout(() => {

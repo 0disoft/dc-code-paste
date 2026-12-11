@@ -1,7 +1,13 @@
 import { reviewAndReplaceMarkdown } from "../fixtures/markdown-browser";
+import { selectEditorParagraphs } from "../fixtures/editor-selection";
 import { chromium, type Page } from "@playwright/test";
 
-const sizes = [30, 300, 1_000];
+const defaultSizes = [30, 300, 1_000];
+const selectedSize = process.argv[3] ? Number(process.argv[3]) : undefined;
+if (selectedSize !== undefined && !defaultSizes.includes(selectedSize)) {
+  throw new Error("Use a document size of 30, 300 or 1000 blocks.");
+}
+const sizes = selectedSize === undefined ? defaultSizes : [selectedSize];
 const iterations = 20;
 const target = process.argv[2] ?? "http://127.0.0.1:4173/";
 
@@ -72,9 +78,11 @@ try {
     const samples: number[] = [];
     for (let iteration = 1; iteration <= iterations; iteration++) {
       await page.getByRole("button", { name: "글쓰기", exact: true }).click();
-      await editor.getByText(marker(iteration - 1), { exact: true }).click();
-      await page.keyboard.press("End");
-      await page.keyboard.press("Shift+Home");
+      await selectEditorParagraphs(page, 0);
+      await page.waitForFunction(
+        (text) => window.getSelection()?.toString() === text,
+        marker(iteration - 1),
+      );
       await page.keyboard.insertText(marker(iteration));
       await editor.getByText(marker(iteration), { exact: true }).waitFor();
       samples.push(await measurePreview(page, marker(iteration)));

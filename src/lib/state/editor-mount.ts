@@ -80,6 +80,7 @@ export function createArticleEditorMount({
 
   const controller = createEditorMountController({
     async mount() {
+      const mountStarted = performance.now();
       const host = getHost();
       if (!host) throw new Error("Editor host is unavailable.");
       const isInactive = () => controller.isDisposed || getHost() !== host;
@@ -92,9 +93,12 @@ export function createArticleEditorMount({
       if (isInactive()) return;
 
       const extensions = createEditorExtensions();
+      const restoreStarted = performance.now();
       const content = await restoreDocument(getSchema(extensions), isInactive);
       if (isInactive()) return;
+      performance.measure("dc-code-paste:draft-restore", { start: restoreStarted });
 
+      const createStarted = performance.now();
       try {
         await new Promise<void>((resolve, reject) => {
           cancelCreation = resolve;
@@ -108,6 +112,8 @@ export function createArticleEditorMount({
               try {
                 if (!isInactive()) {
                   onCreated(editor);
+                  performance.measure("dc-code-paste:editor-create", { start: createStarted });
+                  performance.measure("dc-code-paste:editor-ready", { start: mountStarted });
                   created = true;
                 }
                 resolve();

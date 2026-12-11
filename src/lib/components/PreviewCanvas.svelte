@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { getContext } from "svelte";
+    import { getContext, tick } from "svelte";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import Check from "@lucide/svelte/icons/check";
@@ -8,12 +8,12 @@
     import Image from "@lucide/svelte/icons/image";
     import Monitor from "@lucide/svelte/icons/monitor";
     import Smartphone from "@lucide/svelte/icons/smartphone";
-    import ReadingLayoutComparison from "./ReadingLayoutComparison.svelte";
     import { readingLayoutOptions } from "#lib/editor/reading-layout.ts";
-    import EmphasisReview from "./EmphasisReview.svelte";
     import type { EmphasisPassage } from "#lib/editor/emphasis-review.ts";
     import { downloadBlobFile } from "#lib/dc/download-file.ts";
     import { PreviewPngSizeError, renderPreviewPng } from "#lib/dc/preview-png.ts";
+    import { mountPreviewArticle } from "#lib/dc/preview-article.ts";
+    import type { DcRenderedArticle } from "#lib/dc/export/rendered-article.ts";
 
     type Props = {
         hidden?: boolean;
@@ -29,9 +29,9 @@
     let comparisonToggle = $state<HTMLButtonElement>();
     let previewSurface = $state<HTMLDivElement>();
     type PngFeedback = "copied" | "error" | "too-large" | Blob;
-    let pngResult = $state<{ html: string; width: typeof previewWidth; feedback: PngFeedback }>();
+    let pngResult = $state.raw<{ article: DcRenderedArticle; width: typeof previewWidth; feedback: PngFeedback }>();
     const pngFeedback = $derived(
-        pngResult?.html === workspace.html && pngResult.width === previewWidth
+        pngResult && pngResult.article === workspace.previewArticle && pngResult.width === previewWidth
             ? pngResult.feedback
             : undefined,
     );
@@ -53,10 +53,19 @@
               : "업데이트 완료",
     );
 
+    $effect(() => {
+        if (hidden || !previewSurface || !workspace.canCopySource) return;
+        const surface = previewSurface;
+        void tick().then(() => {
+            if (!hidden && previewSurface === surface && surface.firstChild) workspace.finishFirstPreviewMeasure();
+        });
+    });
+
     async function copyPng() {
         const surface = previewSurface;
-        if (!surface) return;
-        const source = { html: workspace.html, width: previewWidth };
+        const article = workspace.previewArticle;
+        if (!surface || !article) return;
+        const source = { article, width: previewWidth };
         pngResult = undefined;
         try {
             const feedback = await workspace.copyPreviewPng(() => renderPreviewPng(surface));
@@ -191,9 +200,21 @@
     <div class="canvas-scroll">
         {#if workspace.previewMode === "rendered"}
             {#if reviewing}
-                <EmphasisReview onNavigate={onEmphasisNavigate} />
+                {#await import("./EmphasisReview.svelte")}
+                    <p class="canvas-notice" role="status">강조 점검을 여는 중</p>
+                {:then { default: EmphasisReview }}
+                    <EmphasisReview onNavigate={onEmphasisNavigate} />
+                {:catch}
+                    <p class="canvas-notice is-error" role="alert">강조 점검을 열지 못했습니다.</p>
+                {/await}
             {:else if comparing && !hidden}
-                <ReadingLayoutComparison width={selectedWidth.width} onapply={() => { comparing = false; comparisonToggle?.focus(); }} />
+                {#await import("./ReadingLayoutComparison.svelte")}
+                    <p class="canvas-notice" role="status">배치 비교를 여는 중</p>
+                {:then { default: ReadingLayoutComparison }}
+                    <ReadingLayoutComparison width={selectedWidth.width} onapply={() => { comparing = false; comparisonToggle?.focus(); }} />
+                {:catch}
+                    <p class="canvas-notice is-error" role="alert">배치 비교를 열지 못했습니다.</p>
+                {/await}
             {:else}
             <div class="preview-stage">
                 <p class="preview-width-note">{previewWidth === "fit" ? "작업 영역에 맞춤" : `${selectedWidth.label} · ${selectedWidth.width} · 좁은 화면에서는 가로로 스크롤하세요`}</p>
@@ -202,11 +223,8 @@
                 class:preview-surface-dark={workspace.documentTheme === "darkEditorial"}
                 style:width={selectedWidth.width}
                 bind:this={previewSurface}
-            >
-                {#if workspace.html}
-                    {@html workspace.html}
-                {/if}
-            </div>
+                use:mountPreviewArticle={workspace.previewArticle}
+            ></div>
             </div>
             {/if}
         {:else}

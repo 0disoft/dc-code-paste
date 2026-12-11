@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JSONContent } from "@tiptap/core";
 import { exportDocumentToDcHtml, type DcExportOptions } from "#lib/dc/export-document.ts";
 import { snapshotJson } from "#lib/editor/document-snapshot.ts";
+import {
+  renderedDcArticle,
+  renderedDcBlock,
+  type DcRenderedArticle,
+} from "#lib/dc/export/rendered-article.ts";
 import { copyDcHtmlWhenReady } from "#lib/dc/clipboard.ts";
 import {
   copyDcPreview,
@@ -9,7 +14,7 @@ import {
   createCopyTaskController,
   createWorkspacePreviewRenderer,
   type PublicationSnapshot,
-  type RenderedPublication,
+  type PreviewPublication,
   type WorkspaceCopyState,
   type CopyTaskChannel,
 } from "#lib/state/workspace-export.ts";
@@ -65,7 +70,9 @@ function deferred() {
 
 function createRenderer() {
   const setHtml = vi.fn<(html: string) => void>();
-  const setOutput = vi.fn<(output: RenderedPublication) => void>((output) => setHtml(output.html));
+  const setOutput = vi.fn<(output: PreviewPublication) => void>((output) =>
+    setHtml(output.article.toHtml()),
+  );
   const setIsRendering = vi.fn<(isRendering: boolean) => void>();
   const setError = vi.fn<(error: string) => void>();
   const renderDocument = vi.fn<
@@ -73,8 +80,10 @@ function createRenderer() {
       document: PublicationSnapshot["document"],
       options: DcExportOptions,
       signal: AbortSignal,
-    ) => Promise<string>
-  >((document, options) => exportDocumentToDcHtml(document.toJSON(), options));
+    ) => Promise<DcRenderedArticle>
+  >(async (document, options) =>
+    renderedDcArticle([renderedDcBlock(await exportDocumentToDcHtml(document.toJSON(), options))]),
+  );
   const renderer = createWorkspacePreviewRenderer({
     debounceMs: 90,
     renderDocument,
@@ -144,7 +153,21 @@ describe("workspace preview render lifecycle", () => {
 
     expect(exportDocumentToDcHtml).toHaveBeenCalledExactlyOnceWith(immediateDocument, options);
     expect(setHtml).toHaveBeenCalledExactlyOnceWith("now-html");
-    expect(setOutput).toHaveBeenCalledExactlyOnceWith({ snapshot, html: "now-html" });
+    expect(setOutput).toHaveBeenCalledOnce();
+    expect(setOutput.mock.calls[0][0].snapshot).toBe(snapshot);
+  });
+
+  it("starts a render in the current turn when the preview is opened", () => {
+    vi.mocked(exportDocumentToDcHtml).mockResolvedValue("preview-html");
+    const { renderer, renderDocument } = createRenderer();
+    const snapshot = publication(document("preview"));
+    renderer.schedulePreviewRender(snapshot, 0);
+    expect(renderer.previewRenderTimer).toBeUndefined();
+    expect(renderDocument).toHaveBeenCalledExactlyOnceWith(
+      snapshot.document,
+      options,
+      expect.any(AbortSignal),
+    );
   });
 
   it("reports queued work as busy and coalesces rapid edits", async () => {

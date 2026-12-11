@@ -1,6 +1,7 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import {
+  createDcExportSession,
   defaultDcExportStructure,
   exportDocumentToDcHtml,
   normalizeDcExportStructure,
@@ -12,6 +13,7 @@ import {
 } from "../../src/lib/dc/font-stacks";
 import { parseMarkdownToDocument } from "../../src/lib/editor/markdown-import";
 import { createEditorExtensions } from "../../src/lib/editor/extensions";
+import { snapshotJson } from "../../src/lib/editor/document-snapshot";
 import {
   dcExportSupportedMarkTypes,
   dcExportSupportedNodeTypes,
@@ -28,6 +30,51 @@ const exportOptions = {
   codeFontSize: "15px",
   showLineNumbers: false,
 } as const;
+
+it("shares unchanged long-article blocks with copy and measures the assembled UTF-8 source", async () => {
+  const paragraph = (text: string): JSONContent => ({
+    type: "paragraph",
+    content: [{ type: "text", text }],
+  });
+  const content = Array.from({ length: 1_250 }, (_, index) => paragraph(`한글 줄 ${index}`));
+  const session = createDcExportSession();
+  try {
+    const before = await session.renderSnapshot(
+      snapshotJson({ type: "doc", content }),
+      exportOptions,
+    );
+    const snapshot = snapshotJson({
+      type: "doc",
+      content: [paragraph("수정한 줄 😀"), ...content.slice(1)],
+    });
+    const after = await session.renderSnapshot(snapshot, exportOptions);
+    expect(after.blocks[0]).not.toBe(before.blocks[0]);
+    expect(after.blocks.slice(1).every((block, index) => block === before.blocks[index + 1])).toBe(
+      true,
+    );
+    expect(after.bytes).toBe(new TextEncoder().encode(after.toHtml()).length);
+    expect(after.toHtml()).toBe(await exportDocumentToDcHtml(snapshot.toJSON(), exportOptions));
+
+    const copy = await session.renderSnapshot(snapshot, {
+      ...exportOptions,
+      includeAttribution: true,
+    });
+    expect(after.blocks.every((block, index) => block === copy.blocks[index])).toBe(true);
+    expect(copy.blocks.at(-1)?.html).toContain("Created with dc-code-paste");
+    expect(copy.bytes).toBe(new TextEncoder().encode(copy.toHtml()).length);
+    expect(
+      await session.exportSnapshot(snapshot, { ...exportOptions, includeAttribution: true }),
+    ).toBe(copy.toHtml());
+    const resized = await session.renderSnapshot(snapshot, {
+      ...exportOptions,
+      bodyFontSize: "18px",
+    });
+    expect(resized.blocks[1]).not.toBe(after.blocks[1]);
+    expect(resized.open).toContain("font-size:18px");
+  } finally {
+    session.dispose();
+  }
+});
 
 it("covers every active editor node and mark in the DC export contract", () => {
   const schema = getSchema(createEditorExtensions());

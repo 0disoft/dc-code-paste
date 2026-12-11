@@ -35,6 +35,7 @@ import { normalizeCodeFilename } from "#lib/highlighter/code-block-metadata.ts";
 import { normalizeHighlightLines } from "#lib/highlighter/highlight-lines.ts";
 import type { DcExportOptions, DcDocumentTheme } from "./types";
 import { createBlockRenderCache, type BlockRenderCache } from "./block-cache";
+import { renderedDcArticle, renderedDcBlock, type DcRenderedBlock } from "./rendered-article";
 import type { DocumentSnapshot } from "#lib/editor/document-snapshot.ts";
 
 // Includes child nodes rendered through their parent block serializer.
@@ -2386,6 +2387,11 @@ function renderTopLevelBlock(node: JSONContent, options: DcExportOptions) {
 }
 
 function wrapExportBody(body: string, options: DcExportOptions) {
+  const { open, close } = articleFrame(options);
+  return open + body + close;
+}
+
+function articleFrame(options: DcExportOptions) {
   const palette = documentPalette(options);
   const tableStyle = joinStyle({
     width: "100%",
@@ -2406,7 +2412,10 @@ function wrapExportBody(body: string, options: DcExportOptions) {
     "box-sizing": "border-box",
   });
 
-  return `<table width="100%" cellpadding="0" cellspacing="0" bgcolor="${palette.fallbackBackground}" role=none style="${tableStyle}"><tbody><tr><td style="${cellStyle}">${body}</td></tr></tbody></table>`;
+  return {
+    open: `<table width="100%" cellpadding="0" cellspacing="0" bgcolor="${palette.fallbackBackground}" role=none style="${tableStyle}"><tbody><tr><td style="${cellStyle}">`,
+    close: "</td></tr></tbody></table>",
+  };
 }
 
 function compactWrappedContent(html: string, options: DcExportOptions) {
@@ -2416,15 +2425,18 @@ function compactWrappedContent(html: string, options: DcExportOptions) {
 
 async function renderSnapshotBlocks(
   blocks: JSONContent[],
-  render: (block: JSONContent) => Promise<string>,
+  render: (block: JSONContent) => DcRenderedBlock | Promise<DcRenderedBlock>,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<DcRenderedBlock[]> {
   const batchSize = 24;
-  const html: string[] = [];
+  const rendered: DcRenderedBlock[] = [];
   let lastYield = performance.now();
   for (let start = 0; start < blocks.length; start += batchSize) {
     signal?.throwIfAborted();
-    html.push((await Promise.all(blocks.slice(start, start + batchSize).map(render))).join(""));
+    const batch = blocks.slice(start, start + batchSize).map(render);
+    if (batch.every((block): block is DcRenderedBlock => !(block instanceof Promise))) {
+      rendered.push(...batch);
+    } else rendered.push(...(await Promise.all(batch)));
     if (signal && start + batchSize < blocks.length && performance.now() - lastYield >= 8) {
       // Let a newer editor action abort this request before launching another batch.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -2432,7 +2444,7 @@ async function renderSnapshotBlocks(
     }
   }
   signal?.throwIfAborted();
-  return html.join("");
+  return rendered;
 }
 
 export async function exportDocumentToDcHtml(
@@ -2444,50 +2456,70 @@ export async function exportDocumentToDcHtml(
 
 export function createDcExportSession() {
   const cache = createBlockRenderCache();
-  const snapshotCache = createBlockRenderCache(1_200);
-  const blockIds = new WeakMap<JSONContent, number>();
-  let lastBlockId = 0;
+  type BlockEntry = { optionsKey: string; result: DcRenderedBlock | Promise<DcRenderedBlock> };
+  let snapshotCache = new WeakMap<JSONContent, BlockEntry>();
+
+  async function renderSnapshot(
+    snapshot: DocumentSnapshot,
+    options: DcExportOptions,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    const document = snapshot.toJSON();
+    if (!hasRenderableDocumentContent(document)) return renderedDcArticle([]);
+    if (document.type !== "doc") {
+      const html = await exportDocumentWithBlockCache(document, options, cache);
+      signal?.throwIfAborted();
+      return renderedDcArticle([renderedDcBlock(html)]);
+    }
+    const { includeAttribution, ...blockOptions } = options;
+    const optionsKey = JSON.stringify(blockOptions);
+    const currentCache = snapshotCache;
+    // JSON identity follows the persistent editor nodes. One entry per node lets old
+    // blocks leave the cache with their snapshots, including in very large documents.
+    const blocks = await renderSnapshotBlocks(
+      childrenOf(document),
+      (block) => {
+        const cached = currentCache.get(block);
+        if (cached?.optionsKey === optionsKey) return cached.result;
+        const pending = renderTopLevelBlock(relationFreeDocument(block), blockOptions).then(
+          (html) => renderedDcBlock(compactWrappedContent(html, blockOptions)),
+        );
+        const entry: BlockEntry = { optionsKey, result: pending };
+        currentCache.set(block, entry);
+        void pending.then(
+          (rendered) => (entry.result = rendered),
+          () => {
+            if (currentCache.get(block) === entry) currentCache.delete(block);
+          },
+        );
+        return pending;
+      },
+      signal,
+    );
+    if (includeAttribution) {
+      blocks.push(
+        renderedDcBlock(compactWrappedContent(renderAttributionFooter(options), options)),
+      );
+    }
+    return renderedDcArticle(blocks, articleFrame(options));
+  }
 
   return {
     exportDocument(document: JSONContent, options: DcExportOptions) {
       return exportDocumentWithBlockCache(document, options, cache);
     },
+    renderSnapshot,
     async exportSnapshot(
       snapshot: DocumentSnapshot,
       options: DcExportOptions,
       signal?: AbortSignal,
     ) {
-      signal?.throwIfAborted();
-      const document = snapshot.toJSON();
-      if (!hasRenderableDocumentContent(document)) return "";
-      if (document.type !== "doc") return exportDocumentWithBlockCache(document, options, cache);
-      const { includeAttribution, ...blockOptions } = options;
-      const optionsKey = JSON.stringify(blockOptions);
-      const body = await renderSnapshotBlocks(
-        childrenOf(document),
-        (block) => {
-          let id = blockIds.get(block);
-          if (id === undefined) {
-            id = ++lastBlockId;
-            blockIds.set(block, id);
-          }
-          return snapshotCache.render(`${id}:${optionsKey}`, async () =>
-            compactWrappedContent(
-              await renderTopLevelBlock(relationFreeDocument(block), blockOptions),
-              blockOptions,
-            ),
-          );
-        },
-        signal,
-      );
-      const footer = includeAttribution
-        ? compactWrappedContent(renderAttributionFooter(options), options)
-        : "";
-      return wrapExportBody(body + footer, options);
+      return (await renderSnapshot(snapshot, options, signal)).toHtml();
     },
     dispose() {
       cache.dispose();
-      snapshotCache.dispose();
+      snapshotCache = new WeakMap();
     },
   };
 }

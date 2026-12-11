@@ -242,6 +242,7 @@ import {
   createCopyFeedbackController,
   createCopyTaskController,
   type CopyTaskChannel,
+  type PreviewPublication,
   type PublicationSnapshot,
   type RenderedPublication,
   createWorkspacePreviewRenderer,
@@ -405,10 +406,13 @@ export function createWorkspaceState() {
   }>();
   let sentenceRelationError = $state("");
 
-  let previewOutput = $state.raw<RenderedPublication>();
-  const html = $derived(previewOutput?.html ?? "");
+  let previewOutput = $state.raw<PreviewPublication>();
+  const previewArticle = $derived(previewOutput?.article);
+  const html = $derived(previewArticle?.toHtml() ?? "");
   let previewVisible = $state(false);
   let previewJustOpened = false;
+  let firstPreviewStarted: number | undefined;
+  let firstPreviewMeasured = false;
 
   let isRendering = $state(false);
   let previewError = $state("");
@@ -673,7 +677,7 @@ export function createWorkspaceState() {
   });
   const previewRenderer = createWorkspacePreviewRenderer({
     debounceMs: previewRenderDebounceMs,
-    renderDocument: exportSession.exportSnapshot,
+    renderDocument: exportSession.renderSnapshot,
     setOutput(value) {
       previewOutput = value;
     },
@@ -685,7 +689,7 @@ export function createWorkspaceState() {
     },
   });
 
-  const htmlSize = $derived(`${Math.ceil(new TextEncoder().encode(html).byteLength / 1024)}KB`);
+  const htmlSize = $derived(`${Math.ceil((previewArticle?.bytes ?? 0) / 1024)}KB`);
 
   const copyLabel = $derived(
     activeCopyChannel === "preview" ? "복사 중" : copyState === "copied" ? "복사됨" : "디씨 복사",
@@ -1737,7 +1741,7 @@ export function createWorkspaceState() {
       !activeCopyChannel &&
       !isRendering &&
       !previewError &&
-      previewOutput?.html &&
+      previewOutput?.article.bytes &&
       matchesCurrentPublication(previewOutput.snapshot),
     ),
   );
@@ -1754,6 +1758,20 @@ export function createWorkspaceState() {
     if (previewVisible === value) return;
     previewJustOpened = value;
     previewVisible = value;
+    startFirstPreviewMeasure();
+  }
+
+  function startFirstPreviewMeasure() {
+    if (firstPreviewMeasured) return;
+    firstPreviewStarted =
+      previewVisible && previewMode === "rendered" ? performance.now() : undefined;
+  }
+
+  function finishFirstPreviewMeasure() {
+    if (firstPreviewStarted === undefined || !previewArticle?.bytes || !canCopySource) return;
+    performance.measure("dc-code-paste:first-preview", { start: firstPreviewStarted });
+    firstPreviewStarted = undefined;
+    firstPreviewMeasured = true;
   }
 
   function scheduleDraftPersist() {
@@ -3150,7 +3168,10 @@ export function createWorkspaceState() {
   async function copySourceHtml() {
     const output = previewOutput;
     if (!output || !canCopySource) return;
-    return copyPublishedHtml(output, "source");
+    return copyPublishedHtml(
+      { snapshot: output.snapshot, html: output.article.toHtml() },
+      "source",
+    );
   }
 
   async function copyPreviewPng(render: () => Promise<Blob>): Promise<"copied" | Blob | undefined> {
@@ -3655,7 +3676,7 @@ export function createWorkspaceState() {
     previewJustOpened = false;
     const previous = untrack(() => (previewError ? undefined : previewOutput));
     if (previous && untrack(() => matchesCurrentPublication(previous.snapshot))) {
-      previewOutput = { snapshot, html: previous.html };
+      previewOutput = { snapshot, article: previous.article };
       return;
     }
     previewRenderer.schedulePreviewRender(snapshot, immediately ? 0 : undefined);
@@ -4121,7 +4142,12 @@ export function createWorkspaceState() {
     },
     set previewMode(value) {
       previewMode = value;
+      startFirstPreviewMeasure();
     },
+    get previewArticle() {
+      return previewArticle;
+    },
+    finishFirstPreviewMeasure,
     get copyState() {
       return copyState;
     },

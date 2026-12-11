@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { getContext, tick } from "svelte";
+    import { getContext, onMount, tick } from "svelte";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import type { DcExportOptions } from "#lib/dc/export-document.ts";
@@ -16,13 +16,15 @@
     type Props = {
         hidden?: boolean;
         notesRequest?: number;
+        onPresented: () => void;
         onExit: () => void;
         onNavigate: (anchor: RelationAnchor, noteId: string) => void;
         onEditPurpose: () => void;
         onFragmentNavigate: (id: string) => void;
     };
 
-    let { hidden = false, notesRequest = 0, onExit, onNavigate, onEditPurpose, onFragmentNavigate }: Props = $props();
+    let { hidden = false, notesRequest = 0, onPresented, onExit, onNavigate, onEditPurpose, onFragmentNavigate }: Props = $props();
+    onMount(() => onPresented());
 
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
     const experiment = workspace.readingExperiment;

@@ -4,7 +4,6 @@
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import { downloadReadableHtml } from "#lib/dc/html-file.ts";
     import X from "@lucide/svelte/icons/x";
-    import RoundtripComparison from "./RoundtripComparison.svelte";
 
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
     let dialog = $state<HTMLDialogElement>();
@@ -97,7 +96,15 @@
             <details bind:open={showSource}><summary>복사 당시 HTML 원문</summary><div class="source-tools"><button class="ui-btn ui-btn--outline" type="button" onclick={() => { source?.focus(); source?.select(); }}>원문 전체 선택</button><p class="ui-hint">HTML 원문은 디씨 HTML 모드에 붙여넣습니다.</p></div><textarea bind:this={source} aria-label="복사 당시 HTML 원문" readonly spellcheck="false" value={output.html}></textarea></details>
             </div>
             <div id="copied-output-returned-panel" role="tabpanel" aria-labelledby="copied-output-returned-tab" hidden={view !== "returned"}>
-                {#if returnedOpened}<RoundtripComparison {output} />{/if}
+                {#if returnedOpened}
+                    {#await import("./RoundtripComparison.svelte")}
+                        <p class="ui-hint" role="status">붙여넣기 비교를 여는 중</p>
+                    {:then { default: RoundtripComparison }}
+                        <RoundtripComparison {output} />
+                    {:catch}
+                        <p class="ui-hint" role="alert">붙여넣기 비교를 열지 못했습니다.</p>
+                    {/await}
+                {/if}
             </div>
         </div>
     {/if}

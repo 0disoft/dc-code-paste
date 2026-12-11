@@ -143,6 +143,8 @@ bun run build          # 정적 빌드
 
 정적 빌드를 `bun run preview`로 실행한 뒤 `bun tests/performance/preview.ts http://127.0.0.1:4173/`로 미리보기 성능을 재현할 수 있다. Chromium에서 30·300·1,000블록 문서의 첫 렌더링과 첫 문단을 바꾼 뒤 미리보기 본문이 갱신될 때까지의 p50·p95를 측정한다.
 
+같은 빌드에서 `bun tests/performance/startup.ts http://127.0.0.1:4173/`를 실행하면 새 브라우저 컨텍스트 7개에서 편집기가 열릴 때까지의 시간과 압축을 푼 JS 용량을 비교할 수 있다. 초안 복원, 편집기 생성, 첫 미리보기는 브라우저 Performance 패널의 `dc-code-paste:` 측정 항목에도 기록된다.
+
 ---
 
 ## DCInside 붙여넣기 주의사항
