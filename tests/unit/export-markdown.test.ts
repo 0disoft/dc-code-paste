@@ -221,6 +221,7 @@ describe("Markdown export", () => {
       content: [
         paragraph(text(":::title <b> & [not a link](javascript:bad)")),
         paragraph(text("2. Literal item")),
+        paragraph(text("문자 그대로 &amp; &#169; &#xA9;"), { type: "hardBreak" }, text("===")),
         paragraph({ ...text("`\\literal`"), marks: [{ type: "code" }] }),
         paragraph(text("label: body")),
       ],

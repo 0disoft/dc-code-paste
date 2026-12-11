@@ -14,6 +14,101 @@ async function ready(page: Page) {
   return editor;
 }
 
+test("opens a UTF-8 Markdown file directly in review and locates a conversion in both panes", async ({
+  page,
+}) => {
+  const editor = await ready(page);
+  const original = await editor.textContent();
+  await openTool(page, "Markdown");
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Markdown 파일 열기" }).click();
+  const chooser = await chooserPromise;
+  const expectedSource =
+    "# 파일 제목\n\n[참조][문서]\n\n> 첫 줄\n> ![그림](https://example.com/image.png)\n\n[문서]: https://example.com/help";
+  await chooser.setFiles({
+    name: "파일.markdown",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("\uFEFF" + expectedSource.replaceAll("\n", "\r\n")),
+  });
+
+  const source = page.getByRole("textbox", { name: "Markdown 원문" });
+  const preview = page.getByRole("region", { name: "가져올 문서 미리보기" });
+  await expect(source).toHaveValue(expectedSource);
+  await expect(preview.getByRole("link", { name: "참조" })).toHaveAttribute(
+    "href",
+    "https://example.com/help",
+  );
+  await expect(preview.locator("img")).toHaveCount(0);
+  await expect(page.getByText("파일.markdown", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "5–6행", exact: true }).click();
+  expect(
+    await source.evaluate((input: HTMLTextAreaElement) =>
+      input.value.slice(input.selectionStart, input.selectionEnd),
+    ),
+  ).toBe("> 첫 줄\n> ![그림](https://example.com/image.png)");
+  await expect(preview.locator("blockquote[data-markdown-diagnostic-target]")).toContainText(
+    "그림",
+  );
+  expect(await editor.textContent()).toBe(original);
+
+  await page.getByRole("button", { name: "끝에 추가", exact: true }).click();
+  await expect(editor).toContainText("파일 제목");
+  await expect(editor.getByRole("link", { name: "참조" })).toHaveAttribute(
+    "href",
+    "https://example.com/help",
+  );
+});
+
+test("preserves source and review after an unreadable file or a file finishing after an edit", async ({
+  page,
+}) => {
+  await ready(page);
+  await openTool(page, "Markdown");
+  const source = page.getByRole("textbox", { name: "Markdown 원문" });
+  await source.fill("# 기존 원문");
+  await reviewMarkdown(page);
+  const fileInput = page.getByTestId("markdown-file-input");
+  await fileInput.setInputFiles({
+    name: "invalid.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from([0xff]),
+  });
+  await expect(page.getByRole("alert")).toContainText("UTF-8");
+  await expect(page.getByRole("region", { name: "가져올 문서 미리보기" })).toContainText(
+    "기존 원문",
+  );
+  await expect(source).toHaveValue("# 기존 원문");
+
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== "delayed.md") return read.call(this);
+      return new Promise((resolve) => {
+        window.addEventListener(
+          "finish-markdown-file-read",
+          () => {
+            resolve(new TextEncoder().encode("# 늦게 도착한 내용").buffer);
+          },
+          { once: true },
+        );
+      });
+    };
+  });
+  await fileInput.setInputFiles({
+    name: "delayed.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# 늦게 도착한 내용"),
+  });
+  await expect(page.getByRole("status").filter({ hasText: "Markdown 파일 읽는 중" })).toBeVisible();
+  await source.fill("# 편집한 원문");
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-markdown-file-read")));
+  await reviewMarkdown(page);
+  await expect(page.getByRole("region", { name: "가져올 문서 미리보기" })).toContainText(
+    "편집한 원문",
+  );
+  await expect(source).toHaveValue("# 편집한 원문");
+});
+
 test("reviews line diagnostics without changing the editor and replaces with one undo", async ({
   page,
 }) => {

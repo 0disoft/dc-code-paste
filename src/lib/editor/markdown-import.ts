@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import type { Env, StateBlock, Token } from "markdown-it";
 import {
   calloutNodeNameByKind,
   defaultCalloutLabel,
@@ -19,6 +20,8 @@ import {
 } from "#lib/editor/tutorial-block.ts";
 import {
   compactContent,
+  createMarkdownTokenizer,
+  markdownInlineTokensToContent,
   findInlineCodeEnd,
   parseMarkdownInline,
   parseMarkdownLinkLine,
@@ -30,19 +33,6 @@ import {
   type DcLanguageId,
 } from "#lib/highlighter/catalog.ts";
 import { highlightedLineIndexes } from "#lib/highlighter/highlight-lines.ts";
-
-type ListMarker = {
-  indent: number;
-  contentIndent: number;
-  type: "bulletList" | "orderedList";
-  start: number;
-  text: string;
-};
-
-type ParsedMarkdownTable = {
-  node: JSONContent;
-  nextIndex: number;
-};
 
 type MarkdownImportOptions = {
   defaultLanguage?: DcLanguageId;
@@ -56,7 +46,17 @@ export type MarkdownDiagnostic = {
   message: string;
 };
 
-type ReportDiagnostic = (index: number, message: string, severity?: "warning" | "error") => void;
+export type MarkdownDiagnosticLocation = {
+  endLine: number;
+  blockIndex: number;
+};
+
+type ReportDiagnostic = (
+  index: number,
+  message: string,
+  severity?: "warning" | "error",
+  endIndex?: number,
+) => void;
 
 type CustomBlockMetadata = {
   label?: string;
@@ -84,8 +84,6 @@ function isCodeFenceClose(line: string, fence: CodeFence): boolean {
   const trimmed = line.trim();
   return trimmed.length >= fence.length && [...trimmed].every((char) => char === fence.marker);
 }
-const headingPattern = /^(#{1,6})\s+(.+)$/;
-const horizontalRulePattern = /^(?:[-*_]\s*){3,}$/;
 const standaloneMarkdownLinkPattern = /^\[([^\]]+)]\(([^)]+)\)$/;
 const linkBoxLabelPattern = /^(?:linkbox|link box|링크박스|link|링크)$/i;
 const customBlockStartPattern = /^(:{3,})\s*([a-zA-Z가-힣_-]+)(?:\s+(.+))?\s*$/;
@@ -192,73 +190,64 @@ function normalizeMarkdownTableRowCells(cells: string[], width: number): string[
   return Array.from({ length: width }, (_, index) => cells[index]?.trim() ?? "");
 }
 
-function dataTableCellNode(text: string, header: boolean): JSONContent {
+function dataTableCellNode(
+  text: string,
+  header: boolean,
+  env: Env,
+  reportLoss?: (message: string) => void,
+): JSONContent {
   return {
     type: "dcDataTableCell",
     ...(header ? { attrs: { header: true } } : {}),
-    content: parseMarkdownInline(text),
+    content: parseMarkdownInline(text, env, reportLoss),
   };
 }
 
-function dataTableRowNode(cells: string[], header: boolean): JSONContent {
+function dataTableRowNode(
+  cells: string[],
+  header: boolean,
+  env: Env,
+  reportLoss?: (message: string) => void,
+): JSONContent {
   return {
     type: "dcDataTableRow",
-    content: cells.map((cell) => dataTableCellNode(cell, header)),
+    content: cells.map((cell) => dataTableCellNode(cell, header, env, reportLoss)),
   };
 }
 
-function parseMarkdownTable(
+function convertMarkdownTable(
   lines: string[],
   start: number,
+  env: Env,
   report?: ReportDiagnostic,
-): ParsedMarkdownTable | undefined {
-  const headerLine = lines[start] ?? "";
-  const separatorLine = lines[start + 1] ?? "";
-
-  if (!isMarkdownTableStart(headerLine, separatorLine)) {
-    return undefined;
-  }
-
-  const headerCells = splitMarkdownTableCells(headerLine);
-  const dataRows: string[][] = [];
-  let index = start + 2;
-
-  while (index < lines.length && isMarkdownTableLine(lines[index] ?? "")) {
-    const rowLine = lines[index] ?? "";
-
-    if (isMarkdownTableSeparatorLine(rowLine)) {
-      break;
-    }
-
-    dataRows.push(splitMarkdownTableCells(rowLine));
-    index += 1;
-  }
-
-  const separatorCells = splitMarkdownTableCells(separatorLine);
-  if (!dataRows.length) {
-    report?.(start + 1, "본문 행이 없어 표를 일반 텍스트로 가져옵니다.");
-    return undefined;
-  }
+): JSONContent {
+  const headerCells = splitMarkdownTableCells(lines[0] ?? "");
+  const separatorCells = splitMarkdownTableCells(lines[1] ?? "");
+  const dataRows = lines.slice(2).map(splitMarkdownTableCells);
   if (separatorCells.length !== headerCells.length)
     report?.(start + 1, "표 구분선의 열 수가 제목 행과 달라 열 수를 다시 맞춥니다.");
   if (separatorCells.some((cell) => cell.includes(":")))
     report?.(start + 1, "표의 열 정렬 표시는 가져오지 않습니다.");
+
   const columnCount = dataRows.reduce(
     (width, cells) => Math.max(width, cells.length),
     headerCells.length,
   );
   if (headerCells.length < columnCount) report?.(start, "표 제목 행에 빈 셀을 채웁니다.");
-  dataRows.forEach((cells, row) => {
-    if (cells.length < columnCount) report?.(start + 2 + row, "표의 이 행에 빈 셀을 채웁니다.");
+  const rows = [headerCells, ...dataRows].map((cells, row) => {
+    const line = row ? start + row + 1 : start;
+    if (row && cells.length < columnCount) report?.(line, "표의 이 행에 빈 셀을 채웁니다.");
+    const losses = report && new Set<string>();
+    const node = dataTableRowNode(
+      normalizeMarkdownTableRowCells(cells, columnCount),
+      row === 0,
+      env,
+      losses && ((message) => losses.add(message)),
+    );
+    losses?.forEach((message) => report?.(line, message));
+    return node;
   });
-  const rows: JSONContent[] = [
-    dataTableRowNode(normalizeMarkdownTableRowCells(headerCells, columnCount), true),
-    ...dataRows.map((cells) =>
-      dataTableRowNode(normalizeMarkdownTableRowCells(cells, columnCount), false),
-    ),
-  ];
-
-  return { node: { type: "dcDataTable", content: rows }, nextIndex: index };
+  return { type: "dcDataTable", content: rows };
 }
 
 function linkBoxNode(label: string, href: string): JSONContent | undefined {
@@ -323,18 +312,20 @@ function contentOrEmptyParagraph(document: JSONContent): JSONContent[] {
 }
 
 function collectCustomBlock(
-  lines: string[],
   start: number,
+  end: number,
+  readLine: (line: number) => string | undefined,
 ): { body: string; nextIndex: number } | undefined {
-  const block = customBlockStart(lines[start] ?? "");
+  const block = customBlockStart(readLine(start) ?? "");
   if (!block) return undefined;
 
   const body: string[] = [];
   let fence: CodeFence | undefined;
   let index = start + 1;
 
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
+  while (index < end) {
+    const line = readLine(index);
+    if (line === undefined) return undefined;
 
     if (fence && isCodeFenceClose(line, fence)) {
       fence = undefined;
@@ -415,6 +406,7 @@ function createCalloutBlock(
   kind: CalloutKind,
   body: string,
   options: MarkdownImportOptions,
+  env: Env,
   report?: ReportDiagnostic,
 ) {
   const { metadata, body: contentBody, start } = extractCustomBlockParts(body, ["label", "color"]);
@@ -426,11 +418,7 @@ function createCalloutBlock(
       toneColor: normalizeCalloutToneColor(metadata.color, kind),
     },
     content: contentOrEmptyParagraph(
-      parseDocument(
-        contentBody || " ",
-        options,
-        report && ((line, ...message) => report(start + line, ...message)),
-      ),
+      parseDocument(contentBody || " ", options, offsetReporter(report, start), env),
     ),
   };
 }
@@ -509,6 +497,7 @@ function createCtaGroupFromText(
 function parseTutorialBlocks(
   body: string,
   options: MarkdownImportOptions,
+  env: Env,
   report?: ReportDiagnostic,
 ): JSONContent | undefined {
   const depth = options.nestingDepth ?? 0;
@@ -522,7 +511,10 @@ function parseTutorialBlocks(
       continue;
     }
     const start = customBlockStart(lines[index]);
-    const step = start?.name === "step" ? collectCustomBlock(lines, index) : undefined;
+    const step =
+      start?.name === "step"
+        ? collectCustomBlock(index, lines.length, (line) => lines[line] ?? "")
+        : undefined;
     if (!step) return undefined;
     const [metadata, ...content] = step.body.split("\n");
     let attrs: { title: string; number: string };
@@ -538,7 +530,8 @@ function parseTutorialBlocks(
       ? parseDocument(
           content.join("\n"),
           { ...options, nestingDepth: depth + 1 },
-          report && ((line, ...message) => report(origin + line, ...message)),
+          offsetReporter(report, origin),
+          env,
         )
       : undefined;
     steps.push({ type: "tutorialStep", attrs, content: document?.content ?? [] });
@@ -552,11 +545,12 @@ function customBlockNode(
   info: string,
   body: string,
   options: MarkdownImportOptions,
+  env: Env,
   report?: ReportDiagnostic,
 ): JSONContent | undefined {
   const calloutKind = calloutKindFromCustomBlockName(name);
   if (calloutKind) {
-    return createCalloutBlock(calloutKind, body, options, report);
+    return createCalloutBlock(calloutKind, body, options, env, report);
   }
 
   if (name === "hero") {
@@ -585,7 +579,7 @@ function customBlockNode(
 
   if (name === "tutorial") {
     return info === "blocks"
-      ? parseTutorialBlocks(body, options, report)
+      ? parseTutorialBlocks(body, options, env, report)
       : createTutorialBlockFromText(body);
   }
 
@@ -625,148 +619,164 @@ function standaloneLinkBoxNode(line: string): JSONContent | undefined {
   return normalizedHref ? linkBoxNode(normalizedHref, normalizedHref) : undefined;
 }
 
-function listMarker(line: string): ListMarker | undefined {
-  const match = /^([ \t]*)([-*+]|\d+[.)])(?:([ \t]+)(.*)|$)/.exec(line);
-  if (!match) return undefined;
-  const ordered = /^\d/.test(match[2]);
-  const start = ordered ? Number.parseInt(match[2], 10) : 1;
-  if (!Number.isSafeInteger(start) || start < 0 || start > 999_999_999) return undefined;
-  const indent = match[1].replace(/\t/g, "    ").length;
-  return {
-    indent,
-    contentIndent: indent + match[2].length + (match[3]?.replace(/\t/g, "    ").length || 1),
-    type: ordered ? "orderedList" : "bulletList",
-    start,
-    text: match[4] ?? "",
-  };
+const tokenizer = createMarkdownTokenizer();
+const footnoteDefinition = /^\[\^[^\]]+\]:/;
+
+function containerLine(state: StateBlock, line: number): string {
+  return state.getLines(line, line + 1, state.blkIndent, false);
 }
 
-function collectList(
-  lines: string[],
-  startIndex: number,
-  first: ListMarker,
-  options: MarkdownImportOptions,
-  report?: ReportDiagnostic,
-): { node: JSONContent; nextIndex: number } {
-  const items: JSONContent[] = [];
-  let index = startIndex;
-
-  while (index < lines.length) {
-    const marker = listMarker(lines[index] ?? "");
-    if (!marker || marker.indent !== first.indent || marker.type !== first.type) break;
-    const origin = index;
-    const continuationIndent = " ".repeat(marker.contentIndent);
-    index += 1;
-    const itemLines = [marker.text];
-
-    while (index < lines.length) {
-      const line = lines[index] ?? "";
-      if (!line.trim()) {
-        if (line.startsWith(continuationIndent)) {
-          itemLines.push(line.slice(marker.contentIndent));
-          index += 1;
-          continue;
-        }
-        let next = index + 1;
-        while (next < lines.length && !lines[next]?.trim()) next += 1;
-        const indent = (lines[next] ?? "").match(/^[ \t]*/)?.[0].replace(/\t/g, "    ").length ?? 0;
-        if (indent <= first.indent) {
-          const nextMarker = listMarker(lines[next] ?? "");
-          if (nextMarker?.indent === first.indent && nextMarker.type === first.type) index = next;
-          break;
-        }
-        while (index < next) {
-          itemLines.push("");
-          index += 1;
-        }
-        continue;
-      }
-      const leading = line.match(/^[ \t]*/)?.[0] ?? "";
-      const indent = leading.replace(/\t/g, "    ").length;
-      if (indent <= first.indent) break;
-      itemLines.push(
-        line.startsWith(continuationIndent)
-          ? line.slice(marker.contentIndent)
-          : " ".repeat(Math.max(0, indent - marker.contentIndent)) + line.slice(leading.length),
-      );
-      index += 1;
-    }
-
-    const depth = options.nestingDepth ?? 0;
-    let bodyStart = 1;
-    while (
-      bodyStart < itemLines.length &&
-      !isBlockStarter(itemLines[bodyStart], itemLines[bodyStart + 1] ?? "")
-    ) {
-      bodyStart += 1;
-    }
-    const firstParagraph = paragraphNode(itemLines.slice(0, bodyStart).join("\n"));
-    const tail = itemLines.slice(bodyStart);
-    let body: JSONContent[] = [];
-    if (tail.some((line) => line.trim())) {
-      body =
-        depth < 16
-          ? (parseDocument(
-              tail.join("\n"),
-              { ...options, nestingDepth: depth + 1 },
-              report && ((line, ...message) => report(origin + bodyStart + line, ...message)),
-            ).content ?? [])
-          : [paragraphNode(tail.join("\n"))];
-    }
-    if (/^\[[ xX]\](?:\s|$)/.test(marker.text)) {
-      report?.(origin, "할 일 체크박스를 일반 목록의 텍스트로 가져옵니다.");
-    }
-    items.push({ type: "listItem", content: [firstParagraph, ...body] });
-  }
-
-  return {
-    node: {
-      type: first.type,
-      ...(first.type === "orderedList" && first.start !== 1
-        ? { attrs: { start: first.start } }
-        : {}),
-      content: items,
-    },
-    nextIndex: index,
-  };
+function outsideContainer(state: StateBlock, line: number): boolean {
+  return !state.isEmpty(line) && state.sCount[line] < state.blkIndent;
 }
 
-function isBlockStarter(line: string, nextLine: string): boolean {
-  const trimmed = line.trim();
+tokenizer.block.ruler.before(
+  "fence",
+  "dc_directive",
+  (state, start, end, silent) => {
+    const opening = containerLine(state, start);
+    if (!opening.trimStart().startsWith(":::") || !customBlockStart(opening)) return false;
+    // Paragraph lookahead only needs to identify the opener.
+    if (silent) return true;
+    const collected = collectCustomBlock(start, end, (line) =>
+      outsideContainer(state, line) ? undefined : containerLine(state, line),
+    );
+    if (!collected) return false;
+    const token = state.push("dc_directive", "", 0);
+    token.map = [start, collected.nextIndex];
+    token.info = opening;
+    token.content = collected.body;
+    state.line = collected.nextIndex;
+    return true;
+  },
+  { alt: ["paragraph", "reference"] },
+);
 
+tokenizer.block.ruler.after(
+  "fence",
+  "dc_table",
+  (state, start, end, silent) => {
+    if (start + 1 >= end || outsideContainer(state, start + 1)) return false;
+    const header = containerLine(state, start);
+    if (!header.includes("|")) return false;
+    const separator = containerLine(state, start + 1);
+    if (!isMarkdownTableStart(header, separator)) return false;
+    if (silent) return true;
+    let next = start + 2;
+    const lines = [header, separator];
+    while (next < end && !outsideContainer(state, next)) {
+      const row = containerLine(state, next);
+      if (!isMarkdownTableLine(row) || isMarkdownTableSeparatorLine(row)) break;
+      lines.push(row);
+      next += 1;
+    }
+    const token = state.push("dc_table", "", 0);
+    token.map = [start, next];
+    token.content = lines.join("\n");
+    state.line = next;
+    return true;
+  },
+  { alt: ["paragraph", "reference"] },
+);
+
+tokenizer.block.ruler.before(
+  "reference",
+  "dc_footnote",
+  (state, start, _end, silent) => {
+    const line = containerLine(state, start);
+    if (!footnoteDefinition.test(line.trimStart())) return false;
+    if (silent) return true;
+    const token = state.push("dc_footnote", "", 0);
+    token.map = [start, start + 1];
+    token.content = line;
+    state.line = start + 1;
+    return true;
+  },
+  { alt: ["paragraph", "reference"] },
+);
+
+tokenizer.block.ruler.before(
+  "reference",
+  "dc_linkbox",
+  (state, start, _end, silent) => {
+    const line = containerLine(state, start);
+    if (!standaloneLinkBoxNode(line)) return false;
+    if (silent) return true;
+    const token = state.push("dc_linkbox", "", 0);
+    token.map = [start, start + 1];
+    token.content = line;
+    state.line = start + 1;
+    return true;
+  },
+  { alt: ["paragraph"] },
+);
+
+function offsetReporter(report: ReportDiagnostic | undefined, offset: number) {
   return (
-    !trimmed ||
-    Boolean(codeFenceOpen(trimmed)) ||
-    headingPattern.test(trimmed) ||
-    horizontalRulePattern.test(trimmed) ||
-    Boolean(customBlockStart(trimmed)) ||
-    isMarkdownTableStart(trimmed, nextLine) ||
-    Boolean(listMarker(trimmed)) ||
-    Boolean(standaloneLinkBoxNode(trimmed)) ||
-    trimmed.startsWith(">")
+    report &&
+    (((line, message, severity, end = line) =>
+      report(offset + line, message, severity, offset + end)) satisfies ReportDiagnostic)
   );
 }
 
-function collectParagraph(lines: string[], start: number): { text: string; nextIndex: number } {
-  const paragraphLines: string[] = [];
-  let index = start;
+function plainParagraph(text: string): JSONContent {
+  return { type: "paragraph", content: compactContent([textNode(text)]) };
+}
 
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-
-    if (index !== start && isBlockStarter(line, lines[index + 1] ?? "")) {
-      break;
-    }
-
-    if (!line.trim()) {
-      break;
-    }
-
-    paragraphLines.push(line.trimStart());
-    index += 1;
+function convertCodeToken(
+  token: Token,
+  options: MarkdownImportOptions,
+  report?: ReportDiagnostic,
+): JSONContent {
+  const start = token.map?.[0] ?? 0;
+  const end = (token.map?.[1] ?? start + 1) - 1;
+  const fallback = options.defaultLanguage ?? defaultLanguage;
+  if (token.type === "code_block") {
+    return {
+      type: "codeBlock",
+      attrs: { language: fallback },
+      content: compactContent([textNode(token.content.replace(/\n$/, ""))]),
+    };
   }
+  const fence = codeFenceOpen(token.markup + token.info);
+  const knownLanguage = resolveMarkdownLanguage(fence?.language);
+  const language = knownLanguage ?? fallback;
+  if (fence?.language && !knownLanguage) {
+    report?.(
+      start,
+      `알 수 없는 코드 언어 ‘${fence.language}’. 기본 언어 ${language}로 가져옵니다.`,
+    );
+  }
+  // A closed fence maps one line beyond the opening marker and all code lines.
+  const codeWithoutDelimiterNewline = token.content.replace(/\n$/, "");
+  const bodyLines = token.content ? codeWithoutDelimiterNewline.split("\n").length : 0;
+  const closed = end - start === bodyLines + 1;
+  const code = closed ? codeWithoutDelimiterNewline : token.content;
+  if (!closed)
+    report?.(start, "코드 펜스가 닫히지 않아 블록의 끝까지 코드로 가져옵니다.", "warning", end);
 
-  return { text: paragraphLines.join("\n"), nextIndex: index };
+  const {
+    filename,
+    hasExactHighlights,
+    highlightLines: parsedHighlights,
+    additionLines,
+    deletionLines,
+  } = readCodeFenceMetadata(fence?.info);
+  const highlightLines =
+    options.sanitizeCodeHighlightLines && !hasExactHighlights
+      ? sanitizeCodeHighlightLines(parsedHighlights, code.split("\n"))
+      : parsedHighlights;
+  return {
+    type: "codeBlock",
+    attrs: {
+      language,
+      ...(filename && { filename }),
+      ...(highlightLines && { highlightLines }),
+      ...(additionLines && { additionLines }),
+      ...(deletionLines && { deletionLines }),
+    },
+    content: compactContent([textNode(code)]),
+  };
 }
 
 export function parseMarkdownToDocument(
@@ -777,205 +787,176 @@ export function parseMarkdownToDocument(
 }
 
 export function reviewMarkdownImport(markdown: string, options: MarkdownImportOptions = {}) {
-  const diagnostics: MarkdownDiagnostic[] = [];
-  const document = parseDocument(markdown, options, (index, message, severity = "warning") => {
-    diagnostics.push({ line: index + 1, severity, message });
-  });
-  diagnostics.sort((left, right) => left.line - right.line);
-  return { document, diagnostics };
+  const entries: Array<{ diagnostic: MarkdownDiagnostic; location: MarkdownDiagnosticLocation }> =
+    [];
+  const document = parseDocument(
+    markdown,
+    options,
+    undefined,
+    undefined,
+    (index, message, severity, endIndex, blockIndex) => {
+      entries.push({
+        diagnostic: { line: index + 1, severity, message },
+        location: { endLine: endIndex + 1, blockIndex },
+      });
+    },
+  );
+  entries.sort((left, right) => left.diagnostic.line - right.diagnostic.line);
+  return { document, entries, diagnostics: entries.map(({ diagnostic }) => diagnostic) };
 }
 
 function parseDocument(
   markdown: string,
   options: MarkdownImportOptions,
   report?: ReportDiagnostic,
+  parentEnv?: Env,
+  reportWithBlock?: (
+    line: number,
+    message: string,
+    severity: MarkdownDiagnostic["severity"],
+    end: number,
+    blockIndex: number,
+  ) => void,
 ): JSONContent {
-  const fallbackLanguage = options.defaultLanguage ?? defaultLanguage;
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const env: Env = parentEnv?.references ? { references: { ...parentEnv.references } } : {};
+  const tokens = tokenizer.parse(markdown, env);
   const content: JSONContent[] = [];
-  let index = 0;
+  let cursor = 0;
+  const emit: ReportDiagnostic = (line, message, severity = "warning", end = line) => {
+    report?.(line, message, severity, end);
+    reportWithBlock?.(line, message, severity, end, content.length);
+  };
 
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    const trimmed = line.trim();
-
-    if (!trimmed) {
-      index += 1;
-      continue;
+  function readChildren(close: string, listItem = false): JSONContent[] {
+    const children: JSONContent[] = [];
+    while (cursor < tokens.length && tokens[cursor].type !== close) {
+      children.push(...readBlock(listItem && children.length === 0));
     }
-
-    const fence = codeFenceOpen(trimmed);
-    if (fence) {
-      const opening = index;
-      const codeLines: string[] = [];
-      const knownLanguage = resolveMarkdownLanguage(fence.language);
-      const language = knownLanguage ?? fallbackLanguage;
-      if (fence.language && !knownLanguage)
-        report?.(
-          opening,
-          `알 수 없는 코드 언어 ‘${fence.language}’. 기본 언어 ${language}로 가져옵니다.`,
-        );
-      const {
-        filename,
-        hasExactHighlights,
-        highlightLines: parsedHighlightLines,
-        additionLines,
-        deletionLines,
-      } = readCodeFenceMetadata(fence.info);
-      index += 1;
-
-      while (index < lines.length && !isCodeFenceClose(lines[index] ?? "", fence)) {
-        codeLines.push(lines[index] ?? "");
-        index += 1;
-      }
-
-      if (index < lines.length) {
-        index += 1;
-      } else {
-        report?.(opening, "코드 펜스가 닫히지 않아 원문의 끝까지 코드로 가져옵니다.");
-      }
-
-      const highlightLines =
-        options.sanitizeCodeHighlightLines && !hasExactHighlights
-          ? sanitizeCodeHighlightLines(parsedHighlightLines, codeLines)
-          : parsedHighlightLines;
-      const attrs: Record<string, string> = { language };
-      if (highlightLines) {
-        attrs.highlightLines = highlightLines;
-      }
-      if (additionLines) {
-        attrs.additionLines = additionLines;
-      }
-      if (deletionLines) {
-        attrs.deletionLines = deletionLines;
-      }
-      if (filename) {
-        attrs.filename = filename;
-      }
-
-      content.push({
-        type: "codeBlock",
-        attrs,
-        content: compactContent([textNode(codeLines.join("\n"))]),
-      });
-      continue;
-    }
-
-    const customBlock = customBlockStart(trimmed);
-    if (customBlock) {
-      const collected = collectCustomBlock(lines, index);
-
-      if (collected) {
-        const origin = index + 1;
-        const partial: Array<Parameters<ReportDiagnostic>> = [];
-        const node = customBlockNode(
-          customBlock.name,
-          customBlock.info,
-          collected.body,
-          options,
-          report && ((...diagnostic) => partial.push(diagnostic)),
-        );
-
-        if (node) {
-          for (const [line, ...message] of partial) report?.(origin + line, ...message);
-          content.push(node);
-          index = collected.nextIndex;
-          continue;
-        }
-        report?.(index, `‘${customBlock.name}’ 블록을 만들 수 없어 일반 Markdown으로 가져옵니다.`);
-      } else {
-        report?.(index, "닫히지 않은 ::: 블록입니다. 끝에 :::를 추가하세요.", "error");
-      }
-    }
-
-    if (horizontalRulePattern.test(trimmed)) {
-      content.push({ type: "horizontalRule" });
-      index += 1;
-      continue;
-    }
-
-    const table = parseMarkdownTable(lines, index, report);
-    if (table) {
-      content.push(table.node);
-      index = table.nextIndex;
-      continue;
-    }
-
-    const heading = headingPattern.exec(trimmed);
-    if (heading) {
-      const level = heading[1]?.length ?? 1;
-      const text = heading[2] ?? "";
-      content.push(
-        level === 2
-          ? { type: "sectionHeading", content: parseMarkdownInline(text) }
-          : {
-              type: "heading",
-              attrs: { level: Math.min(level, 6) },
-              content: parseMarkdownInline(text),
-            },
-      );
-      index += 1;
-      continue;
-    }
-
-    const linkBox = standaloneLinkBoxNode(trimmed);
-    if (linkBox) {
-      content.push(linkBox);
-      index += 1;
-      continue;
-    }
-
-    const marker = listMarker(line);
-    if (marker) {
-      const list = collectList(lines, index, marker, options, report);
-      content.push(list.node);
-      index = list.nextIndex;
-      continue;
-    }
-
-    if (trimmed.startsWith(">")) {
-      const start = index;
-      const quoteLines: string[] = [];
-
-      while (index < lines.length && lines[index]?.trim().startsWith(">")) {
-        quoteLines.push((lines[index] ?? "").trimStart().replace(/^>\s?/, ""));
-        index += 1;
-      }
-
-      const depth = options.nestingDepth ?? 0;
-      content.push({
-        type: "blockquote",
-        content:
-          depth < 16
-            ? contentOrEmptyParagraph(
-                parseDocument(
-                  quoteLines.join("\n"),
-                  {
-                    ...options,
-                    nestingDepth: depth + 1,
-                  },
-                  report && ((line, ...message) => report(start + line, ...message)),
-                ),
-              )
-            : [paragraphNode(quoteLines.join("\n"))],
-      });
-      continue;
-    }
-
-    const paragraph = collectParagraph(lines, index);
-    if (report) {
-      for (let row = index; row < paragraph.nextIndex; row += 1) {
-        const source = lines[row] ?? "";
-        if (/^\s*\[(?:\^)?[^\]]+\]:\s/.test(source))
-          report(row, "참조 링크나 각주 정의를 일반 텍스트로 가져옵니다.");
-      }
-    }
-    content.push(paragraphNode(paragraph.text));
-    index = paragraph.nextIndex;
+    cursor += 1;
+    return children;
   }
 
-  return {
-    type: "doc",
-    content: content.length > 0 ? content : [{ type: "paragraph" }],
-  };
+  function readBlock(firstInList = false): JSONContent[] {
+    const token = tokens[cursor++];
+    const [start, after] = token.map ?? [0, 1];
+    switch (token.type) {
+      case "paragraph_open":
+      case "heading_open": {
+        const inline = tokens[cursor];
+        cursor += 2;
+        const lines = inline.content.split("\n");
+        const losses = new Set<string>();
+        const value = markdownInlineTokensToContent(inline.children ?? [], (message) =>
+          losses.add(message),
+        );
+        for (const loss of losses) emit(start, loss, "warning", after - 1);
+        if (token.type === "heading_open") {
+          const level = Number(token.tag.slice(1));
+          return [
+            level === 2
+              ? { type: "sectionHeading", content: value }
+              : { type: "heading", attrs: { level }, content: value },
+          ];
+        }
+        lines.forEach((line, index) => {
+          if (customBlockStart(line))
+            emit(start + index, "닫히지 않은 ::: 블록입니다. 끝에 :::를 추가하세요.", "error");
+        });
+        if (firstInList && /^\[[ xX]\](?:\s|$)/.test(inline.content))
+          emit(start, "할 일 체크박스를 일반 목록의 텍스트로 가져옵니다.");
+        return [{ type: "paragraph", content: value }];
+      }
+      case "blockquote_open": {
+        const children = readChildren("blockquote_close");
+        return [{ type: "blockquote", content: children.length ? children : [plainParagraph("")] }];
+      }
+      case "bullet_list_open":
+      case "ordered_list_open": {
+        const ordered = token.type === "ordered_list_open";
+        const number = Number(token.attrGet("start") ?? 1);
+        return [
+          {
+            type: ordered ? "orderedList" : "bulletList",
+            ...(ordered && number !== 1 ? { attrs: { start: number } } : {}),
+            content: readChildren(ordered ? "ordered_list_close" : "bullet_list_close"),
+          },
+        ];
+      }
+      case "list_item_open": {
+        const children = readChildren("list_item_close", true);
+        if (children[0]?.type !== "paragraph") children.unshift(plainParagraph(""));
+        return [{ type: "listItem", content: children }];
+      }
+      case "hr":
+        return [{ type: "horizontalRule" }];
+      case "fence":
+      case "code_block":
+        return [convertCodeToken(token, options, emit)];
+      case "dc_table":
+        if (after - start < 3) {
+          emit(start + 1, "본문 행이 없어 표를 일반 텍스트로 가져옵니다.");
+          return [{ type: "paragraph", content: parseMarkdownInline(token.content, env) }];
+        }
+        return [convertMarkdownTable(token.content.split("\n"), start, env, emit)];
+      case "dc_linkbox":
+        if (firstInList)
+          return [{ type: "paragraph", content: parseMarkdownInline(token.content, env) }];
+        return [standaloneLinkBoxNode(token.content)!];
+      case "dc_directive": {
+        const block = customBlockStart(token.info)!;
+        const depth = options.nestingDepth ?? 0;
+        const nestedOptions = { ...options, nestingDepth: depth + 1 };
+        const fromBody = offsetReporter(emit, start + 1);
+        const partial: Array<Parameters<ReportDiagnostic>> = [];
+        const node =
+          depth < 16
+            ? customBlockNode(
+                block.name,
+                block.info,
+                token.content,
+                nestedOptions,
+                env,
+                (...args) => partial.push(args),
+              )
+            : undefined;
+        if (node) {
+          for (const entry of partial) fromBody?.(...entry);
+          return [node];
+        }
+        emit(
+          start,
+          `‘${block.name}’ 블록을 만들 수 없어 일반 Markdown으로 가져옵니다.`,
+          "warning",
+          after - 1,
+        );
+        const body =
+          depth < 16
+            ? (parseDocument(token.content, nestedOptions, fromBody, env).content ?? [])
+            : [plainParagraph(token.content)];
+        return [plainParagraph(token.info), ...body, plainParagraph(block.marker)];
+      }
+      case "dc_footnote":
+        emit(start, "각주 정의를 일반 텍스트로 가져옵니다.");
+        return [plainParagraph(token.content)];
+      case "html_block":
+        emit(start, "HTML 블록은 일반 텍스트로 가져옵니다.", "warning", after - 1);
+        return [
+          {
+            type: "paragraph",
+            content: token.content
+              .replace(/\n$/, "")
+              .split("\n")
+              .flatMap(
+                (line, index) =>
+                  compactContent([index ? { type: "hardBreak" } : undefined, textNode(line)]) ?? [],
+              ),
+          },
+        ];
+      default:
+        return [];
+    }
+  }
+
+  while (cursor < tokens.length) content.push(...readBlock());
+  return { type: "doc", content: content.length ? content : [plainParagraph("")] };
 }

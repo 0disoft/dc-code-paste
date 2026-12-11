@@ -200,7 +200,7 @@ import {
   type OpenRouterModelOption,
 } from "#lib/editor/llm-generation.ts";
 
-import { reviewMarkdownImport, type MarkdownDiagnostic } from "#lib/editor/markdown-import.ts";
+import { reviewMarkdownImport } from "#lib/editor/markdown-import.ts";
 
 import {
   codeLineRangeContains,
@@ -448,7 +448,7 @@ export function createWorkspaceState() {
   type MarkdownReview = {
     source: string;
     document?: ProseMirrorNode;
-    diagnostics: MarkdownDiagnostic[];
+    entries: ReturnType<typeof reviewMarkdownImport>["entries"];
   };
   let markdownReview = $state.raw<MarkdownReview>();
   let markdownApplying = $state(false);
@@ -1573,7 +1573,7 @@ export function createWorkspaceState() {
         defaultLanguage: language,
         sanitizeCodeHighlightLines: true,
       });
-      markdownReview = { source, diagnostics: result.diagnostics };
+      markdownReview = { source, entries: result.entries };
       if (result.diagnostics.some(({ severity }) => severity === "error")) return;
       const validated = prepareMarkdownImportDocument(
         editor.schema,

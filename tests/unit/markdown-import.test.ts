@@ -6,6 +6,83 @@ import {
 } from "../../src/lib/editor/markdown-import";
 
 describe("markdown import", () => {
+  it("resolves forward references in prose and nested blocks without turning them into link boxes", () => {
+    const { document, diagnostics } = reviewMarkdownImport(
+      [
+        "문서 안내",
+        "=========",
+        "",
+        "[가이드][ D  O C ] · [두번째][] · [두번째]",
+        "",
+        "- 상위 항목",
+        "  1. [**하위 안내**][d o c]",
+        "     이어지는 문장",
+        "",
+        ":::tip",
+        "[블록 안내][d o c]",
+        ":::",
+        "",
+        "[d o c]: <https://example.com/guide>",
+        "[두번째]: https://example.com/quick",
+      ].join("\n"),
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(document.content?.map(({ type }) => type)).toEqual([
+      "heading",
+      "paragraph",
+      "bulletList",
+      "tipBox",
+    ]);
+    const prose = document.content?.[1]?.content;
+    expect(prose?.flatMap((node) => node.marks?.map((mark) => mark.attrs?.href) ?? [])).toEqual([
+      "https://example.com/guide",
+      "https://example.com/quick",
+      "https://example.com/quick",
+    ]);
+    const nested = document.content?.[2]?.content?.[0]?.content?.[1];
+    expect(nested?.type).toBe("orderedList");
+    expect(
+      nested?.content?.[0]?.content?.[0]?.content?.[0]?.marks?.map(({ type }) => type),
+    ).toEqual(["link", "bold"]);
+    expect(document.content?.[3]?.content?.[0]?.content?.[0]?.marks?.[0]?.attrs?.href).toBe(
+      "https://example.com/guide",
+    );
+  });
+
+  it("records degradation ranges and associates nested warnings with their preview block", () => {
+    const source = [
+      "# 문서",
+      "",
+      "> 첫 줄",
+      "> ![그림](https://example.com/image.png)",
+      "",
+      "<div>",
+      "원문 HTML",
+      "</div>",
+      "",
+      "[^note]: 각주 본문",
+    ].join("\r\n");
+    const { entries, document } = reviewMarkdownImport(source);
+    expect(
+      entries.map(({ diagnostic, location }) => [
+        diagnostic.line,
+        location.endLine,
+        location.blockIndex,
+        diagnostic.message,
+      ]),
+    ).toEqual([
+      [3, 4, 1, expect.stringContaining("이미지")],
+      [6, 8, 2, expect.stringContaining("HTML")],
+      [10, 10, 3, expect.stringContaining("각주")],
+    ]);
+    expect(document.content?.[1]?.content?.[0]?.content?.[0]?.text).toBe(
+      "첫 줄 그림 · https://example.com/image.png",
+    );
+    expect(document.content?.[2]?.content?.[0]?.text).toBe("<div>");
+    expect(document.content?.[3]?.content?.[0]?.text).toBe("[^note]: 각주 본문");
+  });
+
   it("reports original line numbers inside quotes and callouts without treating code as Markdown", () => {
     const source = [
       "# 진단",

@@ -1,21 +1,35 @@
 <script lang="ts">
-    import { getContext, tick } from "svelte";
+    import { getContext, onDestroy, tick } from "svelte";
     import { DOMSerializer } from "@tiptap/pm/model";
     import { WORKSPACE_CONTEXT_KEY } from "#lib/state/workspace-context.ts";
     import type { WorkspaceState } from "#lib/state/workspace.svelte.ts";
     import type { MarkdownApplyMode } from "#lib/editor/markdown-import-validation.ts";
+    import type { MarkdownDiagnostic, MarkdownDiagnosticLocation } from "#lib/editor/markdown-import.ts";
+    import { maxDraftFileBytes } from "#lib/editor/draft-file.ts";
     import FileText from "@lucide/svelte/icons/file-text";
+    import FolderOpen from "@lucide/svelte/icons/folder-open";
     import Trash2 from "@lucide/svelte/icons/trash";
     import X from "@lucide/svelte/icons/x";
 
     let { onclose, onapplied }: { onclose: () => void; onapplied: (mode: MarkdownApplyMode) => void } = $props();
     const workspace = getContext<WorkspaceState>(WORKSPACE_CONTEXT_KEY);
     const review = $derived(workspace.markdownReview);
-    const diagnostics = $derived([...(review?.diagnostics ?? [])].sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error")));
+    const diagnostics = $derived([...(review?.entries ?? [])].sort(
+        (a, b) => Number(b.diagnostic.severity === "error") - Number(a.diagnostic.severity === "error"),
+    ));
     let source = $state<HTMLTextAreaElement>();
+    let fileInput: HTMLInputElement;
     let preview = $state<HTMLElement>();
     let heading = $state<HTMLHeadingElement>();
     let showAllDiagnostics = $state(false);
+    let fileReadTurn = 0;
+    let readingFile = $state(false);
+    let fileName = $state("");
+    let fileError = $state("");
+
+    onDestroy(() => {
+        fileReadTurn += 1;
+    });
 
     $effect(() => {
         const outline = review?.document;
@@ -31,16 +45,88 @@
         heading?.focus();
     }
 
+    function reviewSource() {
+        cancelFileRead();
+        void prepare();
+    }
+
     async function apply(mode: MarkdownApplyMode) {
+        cancelFileRead();
         if (await workspace.applyMarkdownReview(mode)) onapplied(mode);
     }
 
-    function selectLine(line: number) {
+    function cancelFileRead() {
+        fileReadTurn += 1;
+        readingFile = false;
+    }
+
+    function resetFileState() {
+        cancelFileRead();
+        fileName = "";
+        fileError = "";
+    }
+
+    function editSource() {
+        resetFileState();
+        workspace.resetMarkdownImportState();
+    }
+
+    function clearSource() {
+        resetFileState();
+        workspace.clearMarkdownDraft();
+    }
+
+    async function openFile(event: Event & { currentTarget: HTMLInputElement }) {
+        const input = event.currentTarget;
+        const file = input.files?.[0];
+        input.value = "";
+        if (!file || workspace.markdownApplying) return;
+        const turn = ++fileReadTurn;
+        const version = workspace.documentReplacementVersion;
+        const draft = workspace.activeDraftId;
+        const original = workspace.markdownDraft;
+        const isCurrent = () => turn === fileReadTurn &&
+            version === workspace.documentReplacementVersion &&
+            draft === workspace.activeDraftId && original === workspace.markdownDraft &&
+            !workspace.markdownApplying;
+        fileError = "";
+        readingFile = true;
+        try {
+            if (file.size > maxDraftFileBytes) {
+                fileError = "8MB 이하의 Markdown 파일을 선택해 주세요.";
+                return;
+            }
+            const bytes = await file.arrayBuffer();
+            if (!isCurrent()) return;
+            let text: string;
+            try {
+                text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch {
+                fileError = "UTF-8로 저장된 Markdown 파일을 선택해 주세요.";
+                return;
+            }
+            workspace.markdownDraft = text.replace(/\r\n?/g, "\n");
+            fileName = file.name;
+            await prepare();
+        } catch {
+            if (isCurrent()) fileError = "Markdown 파일을 열 수 없습니다.";
+        } finally {
+            if (turn === fileReadTurn) readingFile = false;
+        }
+    }
+
+    function selectDiagnostic(diagnostic: MarkdownDiagnostic, location: MarkdownDiagnosticLocation) {
         if (!source) return;
         const lines = source.value.split("\n");
-        const start = lines.slice(0, line - 1).reduce((length, text) => length + text.length + 1, 0);
+        const start = lines.slice(0, diagnostic.line - 1).reduce((length, text) => length + text.length + 1, 0);
+        const length = lines.slice(diagnostic.line - 1, location.endLine).join("\n").length;
         source.focus();
-        source.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+        source.setSelectionRange(start, start + length);
+        const target = preview?.children[location.blockIndex];
+        if (!preview || !target) return;
+        preview.querySelector("[data-markdown-diagnostic-target]")?.removeAttribute("data-markdown-diagnostic-target");
+        target.setAttribute("data-markdown-diagnostic-target", "");
+        preview.scrollTop += target.getBoundingClientRect().top - preview.getBoundingClientRect().top - 10;
     }
 </script>
 
@@ -53,25 +139,37 @@
         readonly={workspace.markdownApplying}
         spellcheck="false"
         placeholder={`# 제목\n\n본문과 [링크](https://example.com)\n\n\`\`\`cpp\nint main() {}\n\`\`\``}
-        oninput={workspace.resetMarkdownImportState}
+        oninput={editSource}
     ></textarea>
+    <input
+        type="file"
+        accept=".md,.markdown,text/markdown"
+        bind:this={fileInput}
+        onchange={openFile}
+        data-testid="markdown-file-input"
+        hidden
+    />
     <div class="markdown-actions">
         <button
             class="markdown-import-button"
             type="button"
             aria-label="Markdown 검토하기"
             disabled={workspace.markdownApplying}
-            onclick={prepare}
+            onclick={reviewSource}
         >
             <FileText size={16} />
             <span>검토하기</span>
+        </button>
+        <button class="ui-btn ui-btn--outline" type="button" disabled={workspace.markdownApplying} onclick={() => fileInput.click()}>
+            <FolderOpen size={15} />
+            <span>Markdown 파일 열기</span>
         </button>
         <button
             class="markdown-clear-button"
             type="button"
             aria-label="Markdown 비우기"
             disabled={workspace.markdownApplying}
-            onclick={workspace.clearMarkdownDraft}
+            onclick={clearSource}
         >
             <Trash2 size={15} />
             <span>비우기</span>
@@ -87,15 +185,26 @@
             <span>닫기</span>
         </button>
     </div>
+    {#if readingFile}
+        <p class="markdown-file-status" role="status">Markdown 파일 읽는 중</p>
+    {:else if fileName}
+        <p class="markdown-file-status">{fileName}</p>
+    {/if}
+    {#if fileError}<p class="markdown-error" role="alert">{fileError}</p>{/if}
     {#if workspace.markdownImportError}<p class="markdown-error" role="alert">{workspace.markdownImportError}</p>{/if}
     {#if review}
         <section class="markdown-review" aria-labelledby="markdown-review-heading">
             <h2 id="markdown-review-heading" tabindex="-1" bind:this={heading}>가져오기 검토</h2>
             {#if diagnostics.length}
                 <ul class="markdown-diagnostics" aria-label="Markdown 진단">
-                    {#each (showAllDiagnostics ? diagnostics : diagnostics.slice(0, 8)) as diagnostic}
+                    {#each (showAllDiagnostics ? diagnostics : diagnostics.slice(0, 8)) as { diagnostic, location }}
                         <li class:markdown-error={diagnostic.severity === "error"}>
-                            <button type="button" class="diagnostic-line" disabled={workspace.markdownApplying} onclick={() => selectLine(diagnostic.line)}>{diagnostic.line}행</button>
+                            <button
+                                type="button"
+                                class="diagnostic-line"
+                                disabled={workspace.markdownApplying}
+                                onclick={() => selectDiagnostic(diagnostic, location)}
+                            >{diagnostic.line === location.endLine ? diagnostic.line : `${diagnostic.line}–${location.endLine}`}행</button>
                             <span>{diagnostic.message}</span>
                         </li>
                     {/each}
@@ -204,6 +313,7 @@
     .markdown-review { display: grid; gap: 8px; min-width: 0; }
     h2 { margin: 0; font-size: 1rem; }
     .markdown-error { color: var(--danger); margin: 0; }
+    .markdown-file-status { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
     .markdown-diagnostics { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; font-size: .85rem; }
     .markdown-diagnostics li { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
     .diagnostic-line { background: transparent; color: var(--text); border: 0; text-decoration: underline; white-space: nowrap; cursor: pointer; }
@@ -212,4 +322,8 @@
     .markdown-preview :global(blockquote) { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
     .markdown-preview :global(table) { border-collapse: collapse; }
     .markdown-preview :global(:is(th, td)) { border: 1px solid var(--line); padding: 3px 6px; }
+    .markdown-preview :global([data-markdown-diagnostic-target]) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
 </style>

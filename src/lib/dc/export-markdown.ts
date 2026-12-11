@@ -39,7 +39,8 @@ function rawText(node: JSONContent): string {
 function escapeText(value: string): string {
   return value
     .replace(/[\\`*_[\]<>|]/g, "\\$&")
-    .replace(/(^|\n)([#:~+.-])/g, "$1\\$2")
+    .replace(/&(?=(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);)/gi, "\\&")
+    .replace(/(^|\n)([#:~+.=-])/g, "$1\\$2")
     .replace(/(^|\n)(\d+)([.)])(?=\s)/g, "$1$2\\$3")
     .replace(/^(https?|mailto):|^(www)\./i, (prefix) => prefix.replace(/[:.]/, "\\$&"))
     .replace(/^((?:label|라벨|title|제목|color|색상|toneColor|tone-color)\s*)(:)/i, "$1\\$2");
