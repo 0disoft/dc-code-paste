@@ -374,19 +374,29 @@ describe("llm-generation", () => {
   );
 
   it("does not read an error body and contains failed cancellation", async () => {
+    const pull = vi.fn<(controller: ReadableStreamDefaultController<Uint8Array>) => void>(
+      (controller) => {
+        controller.enqueue(new TextEncoder().encode('{"error":"PRIVATE_PROVIDER_BODY"}'));
+        controller.close();
+      },
+    );
     const cancel = vi.fn<() => Promise<never>>(() =>
       Promise.reject(new Error("PRIVATE_CANCELLATION")),
     );
-    const response = new Response(new ReadableStream({ cancel }), { status: 502 });
-    const read = vi.spyOn(response, "text").mockRejectedValue(new Error("PRIVATE_READ_FAILURE"));
+    const body = new ReadableStream({ pull, cancel }, { highWaterMark: 0 });
+    const response = new Response(body, {
+      status: 502,
+      headers: { "Content-Type": "application/json" },
+    });
     const error = await requestOpenRouterModels("", {}, async () => response).catch(
       (failure: unknown) => failure,
     );
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("LLM 요청 실패 (502)");
     expect((error as Error).message).not.toContain("PRIVATE_");
-    expect(read).not.toHaveBeenCalled();
+    expect(pull).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
   });
 
   it("does not turn unrecognized finish reasons into visible provider text", async () => {
